@@ -1,0 +1,22 @@
+Task 1: Project Scaffold & Build Configuration - Evidence
+
+Date: 2026-03-29
+Status: PASS
+
+cargo build: exit 0 (clean compilation)
+cargo clippy -- -D warnings: exit 0 (zero warnings)
+cargo test: 0 tests, 0 failures (no tests yet, no compile errors)
+
+Source files (9):
+  src/main.rs - #![windows_subsystem = "windows"], mod declarations, OleInitialize
+  src/window.rs - empty module
+  src/graphics.rs - empty module
+  src/drop_target.rs - empty module
+  src/tray.rs - empty module
+  src/app.rs - empty module
+  src/ui.rs - empty module
+  src/buffer.rs - empty module
+  src/api.rs - empty module
+
+Cargo.toml: windows 0.62 with all required features, tray-icon 0.19
+.gitignore: /target, *.pdb

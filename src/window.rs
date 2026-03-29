@@ -8,11 +8,10 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetWindowLongPtrW, GetWindowRect, LoadCursorW,
-    PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOZORDER, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL,
+    WM_NCLBUTTONDOWN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetSystemMetrics, HTCAPTION, SM_CXSCREEN, SM_CYSCREEN,
@@ -175,7 +174,8 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         }
                         DockState::Expanded { .. } => {
                             let state = wnd.state.lock().expect("lock for expanded hit");
-                            let action = ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
+                            let action =
+                                ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
                             drop(state);
                             if action == ui::ExpandedAction::DragHandle {
                                 let _ = ReleaseCapture();
@@ -242,12 +242,14 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                         }
                         DockState::Expanded { .. } => {
                             let state = wnd.state.lock().expect("lock for expanded hit");
-                            let action = ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
+                            let action =
+                                ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
                             drop(state);
                             match action {
                                 ui::ExpandedAction::Collapse => {
                                     {
-                                        let mut state = wnd.state.lock().expect("lock for collapse");
+                                        let mut state =
+                                            wnd.state.lock().expect("lock for collapse");
                                         state.toggle_expand();
                                     }
                                     wnd.scroll_state = ui::ScrollState::new();
@@ -275,7 +277,12 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                                         if !state.start_send() {
                                             return LRESULT(0);
                                         }
-                                        state.buffer.entries().iter().map(|e| e.text.clone()).collect()
+                                        state
+                                            .buffer
+                                            .entries()
+                                            .iter()
+                                            .map(|e| e.text.clone())
+                                            .collect()
                                     };
                                     // Re-render to show "Sending..."
                                     render_current_state(hwnd, wnd);
@@ -283,7 +290,8 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                                     let client = MockApiClient;
                                     let result = client.send(&entries);
                                     {
-                                        let mut state = wnd.state.lock().expect("lock for send complete");
+                                        let mut state =
+                                            wnd.state.lock().expect("lock for send complete");
                                         match result {
                                             Ok(response) => state.complete_send(Ok(response.text)),
                                             Err(e) => state.complete_send(Err(e.to_string())),
@@ -332,9 +340,11 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             let entry_gap = 4.0_f32;
                             let content_top = ui::TAB_BAR_HEIGHT;
                             let panel_h = ui::PANEL_HEIGHT as f32;
-                            let content_bottom = panel_h - ui::SEND_BUTTON_HEIGHT - ui::SEND_BUTTON_MARGIN * 2.0;
+                            let content_bottom =
+                                panel_h - ui::SEND_BUTTON_HEIGHT - ui::SEND_BUTTON_MARGIN * 2.0;
                             let visible = content_bottom - content_top;
-                            let total = ui::ENTRY_PADDING + (state.buffer.len() as f32) * (ui::ENTRY_HEIGHT + entry_gap);
+                            let total = ui::ENTRY_PADDING
+                                + (state.buffer.len() as f32) * (ui::ENTRY_HEIGHT + entry_gap);
                             wnd.scroll_state.update_max(total, visible);
                         }
                         render_current_state(hwnd, wnd);

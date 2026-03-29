@@ -21,6 +21,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 fn main() {
+    // Wrap everything in catch_unwind so panics don't leave orphan resources
+    let result = std::panic::catch_unwind(run);
+    if let Err(e) = result {
+        let msg = if let Some(s) = e.downcast_ref::<&str>() {
+            s.to_string()
+        } else if let Some(s) = e.downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "unknown panic".to_string()
+        };
+        eprintln!("[b2stealth] Fatal panic: {msg}");
+    }
+}
+
+fn run() {
     // Safety: OleInitialize(None) initializes OLE on the current thread (STA mode).
     // Must be called before any OLE/COM operations.
     unsafe {
@@ -66,8 +81,14 @@ fn main() {
         });
     }
 
-    // Create system tray icon
-    let _tray = tray::TrayManager::new().expect("Failed to create tray icon");
+    // Create system tray icon (non-fatal if it fails)
+    let _tray = match tray::TrayManager::new() {
+        Ok(t) => Some(t),
+        Err(e) => {
+            eprintln!("[b2stealth] Warning: Failed to create tray icon: {e}");
+            None
+        }
+    };
 
     // Synchronize drop-target buffer with app state:
     // When the drop target adds text, it goes into the separate BufferStore.

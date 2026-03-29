@@ -35,10 +35,14 @@ impl DropTarget {
             lindex: -1,
             tymed: TYMED_HGLOBAL.0 as u32,
         };
+        // Safety: QueryGetData is a COM call on a valid IDataObject received from OLE.
         unsafe { data_obj.QueryGetData(&fmt) == S_OK }
     }
 
     /// Try to extract text from the data object, trying CF_UNICODETEXT first, then CF_TEXT.
+    /// # Safety
+    /// Calls OLE COM methods (GetData, GlobalLock, GlobalUnlock, ReleaseStgMedium)
+    /// on a valid IDataObject pointer received from the OLE subsystem.
     unsafe fn extract_text(data_obj: &IDataObject) -> Option<String> {
         // Try CF_UNICODETEXT first
         if let Some(text) = Self::extract_unicode_text(data_obj) {
@@ -121,6 +125,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
 
         self.has_text.set(has_text);
 
+        // Safety: pdweffect is a valid pointer provided by the OLE subsystem.
         unsafe {
             *pdweffect = if has_text {
                 DROPEFFECT_COPY
@@ -138,6 +143,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
         _pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> Result<()> {
+        // Safety: pdweffect is a valid pointer provided by the OLE subsystem.
         unsafe {
             *pdweffect = if self.has_text.get() {
                 DROPEFFECT_COPY
@@ -163,17 +169,18 @@ impl IDropTarget_Impl for DropTarget_Impl {
         self.has_text.set(false);
 
         if let Some(data_obj) = pdataobj.as_ref() {
+            // Safety: extract_text calls OLE COM methods on a valid data object.
             if let Some(text) = unsafe { DropTarget::extract_text(data_obj) } {
                 let trimmed = text.trim().to_string();
                 if !trimmed.is_empty() {
                     if let Ok(mut buf) = self.buffer.lock() {
-                        let id = buf.add(trimmed.clone());
-                        eprintln!("[drop] Added entry {}: {:?}", id, trimmed);
+                        buf.add(trimmed);
                     }
                 }
             }
         }
 
+            // Safety: pdweffect is a valid pointer provided by the OLE subsystem.
         unsafe {
             *pdweffect = DROPEFFECT_COPY;
         }
@@ -187,12 +194,14 @@ impl IDropTarget_Impl for DropTarget_Impl {
 pub fn register_drop_target(hwnd: HWND, buffer: Arc<Mutex<BufferStore>>) -> Result<()> {
     let target = DropTarget::new(buffer);
     let target: IDropTarget = target.into();
+    // Safety: RegisterDragDrop is called with a valid HWND and IDropTarget on the OLE STA thread.
     unsafe { RegisterDragDrop(hwnd, &target) }?;
     Ok(())
 }
 
 /// Unregister the OLE drop target for this window.
 pub fn unregister_drop_target(hwnd: HWND) -> Result<()> {
+    // Safety: RevokeDragDrop is called with a valid HWND on the OLE STA thread.
     unsafe { RevokeDragDrop(hwnd) }?;
     Ok(())
 }

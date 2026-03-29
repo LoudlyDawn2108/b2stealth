@@ -34,9 +34,11 @@ pub struct Graphics {
 
 impl Graphics {
     pub fn new(width: i32, height: i32) -> windows::core::Result<Self> {
+        // Safety: D2D1CreateFactory is called once at startup for a single-threaded factory.
         let factory: ID2D1Factory =
             unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
 
+        // Safety: DWriteCreateFactory is called once at startup for a shared factory.
         let dwrite_factory: IDWriteFactory =
             unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
 
@@ -67,6 +69,7 @@ impl Graphics {
             minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
         };
 
+        // Safety: CreateDCRenderTarget creates a D2D render target bound to a device context.
         let target = unsafe { self.factory.CreateDCRenderTarget(&props)? };
         self.render_target = Some(target);
         Ok(())
@@ -82,8 +85,10 @@ impl Graphics {
             self.create_render_target()?;
         }
 
-        let target = self.render_target.as_ref().unwrap();
+        let target = self.render_target.as_ref().expect("render target should exist after create");
 
+        // Safety: D2D BindDC, BeginDraw, EndDraw, and Win32 UpdateLayeredWindow calls.
+        // All are on the main STA thread; render target and memory DC are valid.
         unsafe {
             let bind_rect = RECT {
                 left: 0,
@@ -148,6 +153,7 @@ impl Graphics {
     }
 
     pub fn resize(&mut self, new_width: i32, new_height: i32) -> windows::core::Result<()> {
+        // Safety: Releasing old GDI objects before creating new ones. DC and DIB are valid.
         unsafe {
             // Deselect DIB from DC (restore old bitmap)
             SelectObject(self.memory_dc, self.old_bitmap);
@@ -173,6 +179,7 @@ impl Graphics {
 
 impl Drop for Graphics {
     fn drop(&mut self) {
+        // Safety: Releasing GDI objects in Drop. DC and DIB are valid and owned by this struct.
         unsafe {
             // Restore old bitmap before deleting DC
             SelectObject(self.memory_dc, self.old_bitmap);
@@ -183,6 +190,7 @@ impl Drop for Graphics {
 }
 
 fn create_dib_and_dc(width: i32, height: i32) -> windows::core::Result<(HDC, HBITMAP, HGDIOBJ)> {
+    // Safety: Creating GDI DIB section and compatible DC for off-screen rendering.
     unsafe {
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {

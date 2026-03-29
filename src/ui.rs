@@ -600,12 +600,24 @@ pub unsafe fn draw_expanded(
     // ── Brushes ─────────────────────────────────────────────────────────────────────
 
     let bg_brush = rt.CreateSolidColorBrush(&BG_COLOR, None).expect("bg brush");
-    let text_brush = rt.CreateSolidColorBrush(&TEXT_COLOR, None).expect("text brush");
-    let accent_brush = rt.CreateSolidColorBrush(&ACCENT_COLOR, None).expect("accent brush");
-    let dim_brush = rt.CreateSolidColorBrush(&DIM_TEXT_COLOR, None).expect("dim brush");
-    let disabled_brush = rt.CreateSolidColorBrush(&DISABLED_COLOR, None).expect("disabled brush");
-    let entry_bg_brush = rt.CreateSolidColorBrush(&ENTRY_BG_COLOR, None).expect("entry bg brush");
-    let separator_brush = rt.CreateSolidColorBrush(&TAB_SEPARATOR_COLOR, None).expect("separator brush");
+    let text_brush = rt
+        .CreateSolidColorBrush(&TEXT_COLOR, None)
+        .expect("text brush");
+    let accent_brush = rt
+        .CreateSolidColorBrush(&ACCENT_COLOR, None)
+        .expect("accent brush");
+    let dim_brush = rt
+        .CreateSolidColorBrush(&DIM_TEXT_COLOR, None)
+        .expect("dim brush");
+    let disabled_brush = rt
+        .CreateSolidColorBrush(&DISABLED_COLOR, None)
+        .expect("disabled brush");
+    let entry_bg_brush = rt
+        .CreateSolidColorBrush(&ENTRY_BG_COLOR, None)
+        .expect("entry bg brush");
+    let separator_brush = rt
+        .CreateSolidColorBrush(&TAB_SEPARATOR_COLOR, None)
+        .expect("separator brush");
 
     // ── Text formats ────────────────────────────────────────────────────────────────
 
@@ -645,8 +657,16 @@ pub unsafe fn draw_expanded(
         right: ENTRY_PADDING + TAB_WIDTH,
         bottom: TAB_BAR_HEIGHT,
     };
-    let buffer_tab_brush = if active_tab == Tab::Buffer { &text_brush } else { &dim_brush };
-    let buffer_tab_format = if active_tab == Tab::Buffer { &tab_bold_fmt } else { &tab_fmt };
+    let buffer_tab_brush = if active_tab == Tab::Buffer {
+        &text_brush
+    } else {
+        &dim_brush
+    };
+    let buffer_tab_format = if active_tab == Tab::Buffer {
+        &tab_bold_fmt
+    } else {
+        &tab_fmt
+    };
     let buffer_text: Vec<u16> = "Buffer".encode_utf16().collect();
     rt.DrawText(
         &buffer_text,
@@ -675,8 +695,16 @@ pub unsafe fn draw_expanded(
         right: ENTRY_PADDING + TAB_WIDTH * 2.0 + ELEMENT_GAP,
         bottom: TAB_BAR_HEIGHT,
     };
-    let response_tab_brush = if active_tab == Tab::Response { &text_brush } else { &dim_brush };
-    let response_tab_format = if active_tab == Tab::Response { &tab_bold_fmt } else { &tab_fmt };
+    let response_tab_brush = if active_tab == Tab::Response {
+        &text_brush
+    } else {
+        &dim_brush
+    };
+    let response_tab_format = if active_tab == Tab::Response {
+        &tab_bold_fmt
+    } else {
+        &tab_fmt
+    };
     let response_text: Vec<u16> = "Response".encode_utf16().collect();
     rt.DrawText(
         &response_text,
@@ -717,8 +745,14 @@ pub unsafe fn draw_expanded(
 
     // Tab separator line
     rt.DrawLine(
-        windows_numerics::Vector2 { X: 0.0, Y: TAB_BAR_HEIGHT },
-        windows_numerics::Vector2 { X: panel_w, Y: TAB_BAR_HEIGHT },
+        windows_numerics::Vector2 {
+            X: 0.0,
+            Y: TAB_BAR_HEIGHT,
+        },
+        windows_numerics::Vector2 {
+            X: panel_w,
+            Y: TAB_BAR_HEIGHT,
+        },
         &separator_brush,
         1.0,
         None,
@@ -765,7 +799,9 @@ pub unsafe fn draw_expanded(
                 // Draw entries
                 let entry_gap = 4.0_f32;
                 for (i, entry) in entries.iter().enumerate() {
-                    let entry_y = content_top + ENTRY_PADDING + (i as f32) * (ENTRY_HEIGHT + entry_gap) - scroll_offset;
+                    let entry_y =
+                        content_top + ENTRY_PADDING + (i as f32) * (ENTRY_HEIGHT + entry_gap)
+                            - scroll_offset;
 
                     // Skip entries that are above the visible area
                     if entry_y + ENTRY_HEIGHT < content_top {
@@ -879,7 +915,11 @@ pub unsafe fn draw_expanded(
         };
 
         let can_send = !state.buffer.is_empty() && state.send_state == SendState::Idle;
-        let send_bg_brush = if can_send { &accent_brush } else { &disabled_brush };
+        let send_bg_brush = if can_send {
+            &accent_brush
+        } else {
+            &disabled_brush
+        };
         rt.FillRoundedRectangle(&send_rounded, send_bg_brush);
 
         let send_label = if state.send_state == SendState::Sending {
@@ -973,7 +1013,8 @@ pub fn hit_test_expanded(x: f32, y: f32, state: &AppState, scroll_offset: f32) -
         let entry_gap = 4.0_f32;
         let entries = state.buffer.entries();
         for (i, entry) in entries.iter().enumerate() {
-            let entry_y = content_top + ENTRY_PADDING + (i as f32) * (ENTRY_HEIGHT + entry_gap) - scroll_offset;
+            let entry_y = content_top + ENTRY_PADDING + (i as f32) * (ENTRY_HEIGHT + entry_gap)
+                - scroll_offset;
             let delete_rect = D2D_RECT_F {
                 left: panel_w - ENTRY_PADDING - BUTTON_SIZE,
                 top: entry_y + (ENTRY_HEIGHT - BUTTON_SIZE) / 2.0,

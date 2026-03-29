@@ -1,0 +1,69 @@
+Task 10: End-to-End Integration & Polish — QA Evidence
+======================================================
+Date: 2026-03-29
+
+## Build Verification
+
+### cargo build --release
+Result: SUCCESS (exit 0)
+Output: Finished `release` profile [optimized] target(s)
+
+### cargo test
+Result: SUCCESS (34 tests pass)
+- api::tests: 5 pass
+- app::tests: 17 pass
+- buffer::tests: 12 pass
+
+### cargo clippy -- -D warnings
+Result: SUCCESS (zero warnings)
+
+## Code Quality Checks
+
+### No unwrap() in non-test code
+Result: PASS
+All 9 unwrap() instances are in #[cfg(test)] modules only:
+- api.rs (3): test assertions
+- buffer.rs (5): test assertions
+- app.rs (1): test assertion
+
+### All unsafe blocks have // Safety: comments
+Result: PASS
+Verified in: main.rs (4), window.rs (8), graphics.rs (7), drop_target.rs (5), ui.rs (5)
+
+### No banned patterns
+- CoInitializeEx: ABSENT
+- ID2D1HwndRenderTarget: ABSENT
+- SetLayeredWindowAttributes: ABSENT
+- DwmSetWindowAttribute: ABSENT
+
+### Debug eprintln! removed
+Result: PASS
+Only 2 eprintln! remain (both legitimate):
+- main.rs:34 - Fatal panic logging
+- main.rs:88 - Tray icon creation warning
+
+## Integration Verification
+
+### Complete flow wired:
+1. Drag text → IDropTarget::Drop → BufferStore::add → WM_APP_RERENDER → pill badge updates
+2. Click Expand → resize window → render expanded panel with buffer entries
+3. Click delete entry → remove from buffer → re-render
+4. Click Send → start_send → MockApiClient::send → complete_send → switch to Response tab → re-render
+5. Click Collapse → resize to pill → re-render
+6. Click tray icon → toggle dock visibility
+7. Click Clear → clear buffer → re-render
+8. Click Quit → DestroyWindow → clean exit
+
+### Error handling:
+- D2D EndDraw D2DERR_RECREATE_TARGET → render target set to None, recreated on next render
+- OLE drop errors → gracefully handled (if let Ok/Some patterns), returns S_OK
+- Tray icon failure → logs warning, continues without tray (non-fatal)
+- panic::catch_unwind at top level wrapping run()
+
+### Cleanup ordering:
+1. WM_DESTROY: RevokeDragDrop(hwnd) → PostQuitMessage(0)
+2. TrayManager: dropped automatically (NIM_DELETE via tray-icon crate)
+3. Graphics: Drop impl (SelectObject restore → DeleteObject DIB → DeleteDC)
+4. wnd_state pointer cleared before going out of scope
+5. OleUninitialize() after message loop exits
+6. std::panic::catch_unwind wraps entire run()

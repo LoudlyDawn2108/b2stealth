@@ -67,6 +67,8 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
     unsafe {
         match msg {
             WM_DESTROY => {
+                // Revoke OLE drop target before window destruction
+                let _ = crate::drop_target::unregister_drop_target(hwnd);
                 PostQuitMessage(0);
                 LRESULT(0)
             }

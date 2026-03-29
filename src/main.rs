@@ -10,6 +10,8 @@ mod tray;
 mod ui;
 mod window;
 
+use std::sync::{Arc, Mutex};
+
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
@@ -28,6 +30,13 @@ fn main() {
 
     // Create the transparent layered window
     let hwnd = window::create_window().expect("Failed to create window");
+
+    // Create shared buffer for drag-drop
+    let buffer = Arc::new(Mutex::new(buffer::BufferStore::new()));
+
+    // Register OLE drop target for text drag-and-drop
+    drop_target::register_drop_target(hwnd, buffer.clone())
+        .expect("Failed to register drop target");
 
     // Initialize D2D graphics pipeline
     let mut gfx = graphics::Graphics::new(300, 50).expect("Failed to initialize graphics");

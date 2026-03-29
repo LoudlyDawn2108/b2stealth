@@ -12,9 +12,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
     SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL,
     WM_NCLBUTTONDOWN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_THICKFRAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetSystemMetrics, HTCAPTION, SM_CXSCREEN, SM_CYSCREEN,
+    DestroyWindow, GetSystemMetrics, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTBOTTOM,
+    HTTOPLEFT, HTTOPRIGHT, HTBOTTOMLEFT, HTBOTTOMRIGHT, MINMAXINFO,
+    SM_CXSCREEN, SM_CYSCREEN, WM_GETMINMAXINFO, WM_NCCALCSIZE, WM_NCHITTEST, WM_SIZE,
 };
 
 use crate::api::{ApiClient, MockApiClient};
@@ -33,6 +36,8 @@ pub struct WndState {
     pub state: Arc<Mutex<AppState>>,
     pub graphics: Graphics,
     pub scroll_state: ui::ScrollState,
+    pub expanded_w: i32,
+    pub expanded_h: i32,
 }
 
 pub fn create_window() -> windows::core::Result<HWND> {
@@ -65,7 +70,7 @@ pub fn create_window() -> windows::core::Result<HWND> {
             WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST,
             class_name,
             w!("B2Stealth"),
-            WS_POPUP,
+            WS_POPUP | WS_THICKFRAME,
             x,
             y,
             WINDOW_WIDTH,
@@ -94,10 +99,10 @@ pub unsafe fn set_wnd_state(hwnd: HWND, wnd_state: *mut WndState) {
 /// Render the current UI state to the window.
 fn render_current_state(hwnd: HWND, wnd: &mut WndState) {
     let state = wnd.state.lock().expect("lock state for render");
-    // Clone the dwrite_factory COM reference before borrowing graphics mutably.
-    // IDWriteFactory::clone() is just an AddRef — very cheap.
     let dwrite = wnd.graphics.dwrite_factory.clone();
     let scroll_offset = wnd.scroll_state.offset;
+    let exp_w = wnd.expanded_w as f32;
+    let exp_h = wnd.expanded_h as f32;
     // Safety: D2D render calls. Single-threaded, called from WndProc on main thread.
     let _ = wnd.graphics.render(hwnd, |rt| unsafe {
         match state.dock_state {
@@ -105,7 +110,7 @@ fn render_current_state(hwnd: HWND, wnd: &mut WndState) {
                 ui::draw_collapsed(rt, &dwrite, &state);
             }
             DockState::Expanded { .. } => {
-                ui::draw_expanded(rt, &dwrite, &state, scroll_offset);
+                ui::draw_expanded(rt, &dwrite, &state, scroll_offset, exp_w, exp_h);
             }
         }
     });
@@ -171,6 +176,97 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             // Prevent GDI background erase — we draw everything via D2D + ULW
             LRESULT(1)
         }
+        WM_NCCALCSIZE => {
+            // Zero out frame margins so client area = window area.
+            // WS_THICKFRAME adds a frame, but with UpdateLayeredWindow the frame
+            // is never painted. We still need client coords to match window coords.
+            if wparam.0 != 0 {
+                // wParam == TRUE: don't modify NCCALCSIZE_PARAMS, so client = window
+                return LRESULT(0);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_NCHITTEST => {
+            // Custom hit testing: allow resize edges only when expanded.
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if ptr != 0 {
+                let wnd = &*(ptr as *const WndState);
+                let dock_state = {
+                    let state = wnd.state.lock().expect("lock for nchittest");
+                    state.dock_state
+                };
+                if matches!(dock_state, DockState::Expanded { .. }) {
+                    // Get cursor position relative to window
+                    let mut rc = RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut rc);
+                    let cx = (lparam.0 & 0xFFFF) as i16 as i32;
+                    let cy = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                    let x = cx - rc.left;
+                    let y = cy - rc.top;
+                    let w = rc.right - rc.left;
+                    let h = rc.bottom - rc.top;
+                    let border = ui::RESIZE_BORDER as i32;
+
+                    let on_left = x < border;
+                    let on_right = x >= w - border;
+                    let on_top = y < border;
+                    let on_bottom = y >= h - border;
+
+                    let ht = if on_top && on_left {
+                        HTTOPLEFT
+                    } else if on_top && on_right {
+                        HTTOPRIGHT
+                    } else if on_bottom && on_left {
+                        HTBOTTOMLEFT
+                    } else if on_bottom && on_right {
+                        HTBOTTOMRIGHT
+                    } else if on_left {
+                        HTLEFT
+                    } else if on_right {
+                        HTRIGHT
+                    } else if on_top {
+                        HTTOP
+                    } else if on_bottom {
+                        HTBOTTOM
+                    } else {
+                        HTCLIENT
+                    };
+                    return LRESULT(ht as isize);
+                }
+            }
+            // Collapsed or no state: normal client hit
+            LRESULT(HTCLIENT as isize)
+        }
+        WM_GETMINMAXINFO => {
+            // Enforce minimum panel size when resizing
+            let info = &mut *(lparam.0 as *mut MINMAXINFO);
+            info.ptMinTrackSize.x = ui::MIN_PANEL_WIDTH;
+            info.ptMinTrackSize.y = ui::MIN_PANEL_HEIGHT;
+            LRESULT(0)
+        }
+        WM_SIZE => {
+            // Window was resized — update graphics pipeline and re-render
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if ptr != 0 {
+                let wnd = &mut *(ptr as *mut WndState);
+                let new_w = (lparam.0 & 0xFFFF) as i32;
+                let new_h = ((lparam.0 >> 16) & 0xFFFF) as i32;
+                if new_w > 0 && new_h > 0 {
+                    let dock_state = {
+                        let state = wnd.state.lock().expect("lock for wm_size");
+                        state.dock_state
+                    };
+                    // Only store dimensions when expanded (collapsed has fixed size)
+                    if matches!(dock_state, DockState::Expanded { .. }) {
+                        wnd.expanded_w = new_w;
+                        wnd.expanded_h = new_h;
+                    }
+                    let _ = wnd.graphics.resize(new_w, new_h);
+                    render_current_state(hwnd, wnd);
+                }
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
             if ptr != 0 {
@@ -201,7 +297,7 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                     DockState::Expanded { .. } => {
                         let state = wnd.state.lock().expect("lock for expanded hit");
                         let action =
-                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
+                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset, wnd.expanded_w as f32, wnd.expanded_h as f32);
                         drop(state);
                         if action == ui::ExpandedAction::DragHandle {
                             let _ = ReleaseCapture();
@@ -258,7 +354,7 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                                     state.toggle_expand();
                                 }
                                 wnd.scroll_state = ui::ScrollState::new();
-                                resize_for_state(hwnd, wnd, ui::PANEL_WIDTH, ui::PANEL_HEIGHT);
+                                resize_for_state(hwnd, wnd, wnd.expanded_w, wnd.expanded_h);
                                 render_current_state(hwnd, wnd);
                             }
                             ui::CollapsedAction::ToggleVisibility => {
@@ -276,7 +372,7 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                     DockState::Expanded { .. } => {
                         let state = wnd.state.lock().expect("lock for expanded hit");
                         let action =
-                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
+                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset, wnd.expanded_w as f32, wnd.expanded_h as f32);
                         drop(state);
                         match action {
                             ui::ExpandedAction::Collapse => {
@@ -379,7 +475,7 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                         let state = wnd.state.lock().expect("lock for scroll update");
                         let entry_gap = 4.0_f32;
                         let content_top = ui::TAB_BAR_HEIGHT;
-                        let panel_h = ui::PANEL_HEIGHT as f32;
+                        let panel_h = wnd.expanded_h as f32;
                         let content_bottom =
                             panel_h - ui::SEND_BUTTON_HEIGHT - ui::SEND_BUTTON_MARGIN * 2.0;
                         let visible = content_bottom - content_top;

@@ -63,6 +63,8 @@ fn run() {
         state: app_state.clone(),
         graphics: gfx,
         scroll_state: ui::ScrollState::new(),
+        expanded_w: ui::PANEL_WIDTH,
+        expanded_h: ui::PANEL_HEIGHT,
     };
 
     // Safety: wnd_state lives on the stack until after the message loop exits,

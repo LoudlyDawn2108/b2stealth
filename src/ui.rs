@@ -67,10 +67,13 @@ const DROP_ZONE_ACTIVE_BORDER: D2D1_COLOR_F = D2D1_COLOR_F {
     a: 0.14,
 };
 
-// ── Layout constants (expanded panel: 500×700) ──────────────────────────────
+// ── Layout constants (expanded panel: default 500×300, resizable) ──────────────────
 
 pub const PANEL_WIDTH: i32 = 500;
-pub const PANEL_HEIGHT: i32 = 700;
+pub const PANEL_HEIGHT: i32 = 300;
+pub const MIN_PANEL_WIDTH: i32 = 350;
+pub const MIN_PANEL_HEIGHT: i32 = 300;
+pub const RESIZE_BORDER: f32 = 6.0;
 pub const TAB_BAR_HEIGHT: f32 = 40.0;
 pub const TAB_WIDTH: f32 = 100.0;
 pub const TAB_UNDERLINE_HEIGHT: f32 = 3.0;
@@ -636,9 +639,9 @@ pub unsafe fn draw_expanded(
     dwrite: &IDWriteFactory,
     state: &AppState,
     scroll_offset: f32,
-) {
-    let panel_w = PANEL_WIDTH as f32;
-    let panel_h = PANEL_HEIGHT as f32;
+    panel_w: f32,
+    panel_h: f32,
+    ) {
 
     // ── Toggle visibility button (•) — always drawn ─────────────────────────────
 
@@ -1039,9 +1042,7 @@ pub unsafe fn draw_expanded(
 }
 
 /// Hit test for the expanded panel. Returns the action for the click position.
-pub fn hit_test_expanded(x: f32, y: f32, state: &AppState, scroll_offset: f32) -> ExpandedAction {
-    let panel_w = PANEL_WIDTH as f32;
-    let panel_h = PANEL_HEIGHT as f32;
+pub fn hit_test_expanded(x: f32, y: f32, state: &AppState, scroll_offset: f32, panel_w: f32, panel_h: f32) -> ExpandedAction {
 
     // Toggle button is always active
     let toggle_rect = expanded_toggle_rect(panel_w);

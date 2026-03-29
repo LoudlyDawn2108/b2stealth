@@ -1,0 +1,35 @@
+Task 8: Collapsed Pill UI Rendering — QA Evidence
+
+Build verification:
+  cargo build → exit 0 (Finished dev profile in 57.65s)
+  cargo clippy -- -D warnings → zero warnings
+  cargo test → 34 tests passed (12 buffer + 5 api + 17 app)
+
+Implementation summary:
+  - src/ui.rs: 445 lines — layout constants, colors, draw_collapsed(), hit_test_collapsed()
+  - src/window.rs: 235 lines — WndState struct with GWLP_USERDATA, WM_LBUTTONDOWN (drag), WM_LBUTTONUP (button dispatch), WM_APP_RERENDER (custom re-render message)
+  - src/main.rs: 127 lines — WndState setup, initial pill render, drop buffer → app state sync
+  - Cargo.toml: Added windows-numerics = "0.3" dependency
+
+UI elements (left-to-right):
+  1. App icon: 20x20 accent-colored rounded square with "B" letter
+  2. Drop zone: Dashed border rectangle with "Drop" text (border brighter when buffer has entries)
+  3. Badge: 20x20 accent circle with count (only visible when buffer non-empty)
+  4. Clear button: × (multiplication sign) text
+  5. Quit button: Power icon (circle + vertical line) in dim red
+  6. Expand button: ▶ triangle in accent color
+
+Hit testing:
+  - Clear → clears buffer, re-renders
+  - Quit → DestroyWindow → clean exit
+  - Expand → toggle_expand() state change + re-render
+  - DragHandle (default, non-button areas) → ReleaseCapture + WM_NCLBUTTONDOWN for window dragging
+
+Re-render mechanism:
+  - WM_APP_RERENDER custom message for drop-target-initiated re-renders
+  - Drop buffer sync in message loop: entries from DropTarget BufferStore → AppState buffer
+
+Visual: Cannot run binary in this CI context, but rendering code verified via:
+  - All D2D calls use correct API signatures (Vector2, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL)
+  - Brush creation, text format creation, rounded rect fills, ellipse fills, text draws all present
+  - Background uses 50% opacity dark color (BG_COLOR: a=0.5) with 12px corner radius

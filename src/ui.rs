@@ -22,48 +22,49 @@ pub const PILL_CORNER_RADIUS: f32 = 12.0;
 pub const PILL_PADDING: f32 = 8.0;
 pub const ICON_SIZE: f32 = 20.0;
 pub const BUTTON_SIZE: f32 = 24.0;
+pub const TOGGLE_BUTTON_SIZE: f32 = 32.0;
 pub const BADGE_RADIUS: f32 = 10.0;
 pub const ELEMENT_GAP: f32 = 6.0;
 
-// ── Colors (ultra-minimal ghost style) ─────────────────────────────────────
+// ── Colors (light-background stealth: barely visible on white) ──────────────
 
 pub const BG_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.1,
-    g: 0.1,
-    b: 0.1,
-    a: 0.5,
+    r: 0.92,
+    g: 0.92,
+    b: 0.92,
+    a: 0.035,
 };
 pub const TEXT_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.9,
-    g: 0.9,
-    b: 0.9,
-    a: 0.85,
+    r: 0.55,
+    g: 0.55,
+    b: 0.55,
+    a: 0.13,
 };
 pub const ACCENT_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.3,
-    g: 0.6,
-    b: 1.0,
-    a: 0.8,
+    r: 0.45,
+    g: 0.55,
+    b: 0.7,
+    a: 0.11,
 };
 pub const DROP_ZONE_BORDER: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 0.6,
+    g: 0.6,
+    b: 0.6,
+    a: 0.08,
+};
+pub const _BUTTON_HOVER_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.5,
     g: 0.5,
     b: 0.5,
-    a: 0.4,
-};
-pub const _BUTTON_HOVER_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 1.0,
-    g: 1.0,
-    b: 1.0,
-    a: 0.15,
+    a: 0.05,
 };
 
-// Drop zone border becomes brighter when buffer has entries
+// Drop zone border becomes slightly brighter when buffer has entries
 const DROP_ZONE_ACTIVE_BORDER: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.3,
-    g: 0.6,
-    b: 1.0,
-    a: 0.6,
+    r: 0.4,
+    g: 0.5,
+    b: 0.7,
+    a: 0.14,
 };
 
 // ── Layout constants (expanded panel: 500×700) ──────────────────────────────
@@ -82,34 +83,34 @@ pub const COLLAPSE_BUTTON_SIZE: f32 = 28.0;
 
 // Dim text color for placeholders
 const DIM_TEXT_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.5,
-    g: 0.5,
-    b: 0.5,
-    a: 0.6,
+    r: 0.65,
+    g: 0.65,
+    b: 0.65,
+    a: 0.09,
 };
 
 // Disabled button color
 const DISABLED_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.3,
-    g: 0.3,
-    b: 0.3,
-    a: 0.5,
+    r: 0.7,
+    g: 0.7,
+    b: 0.7,
+    a: 0.06,
 };
 
 // Entry card background
 const ENTRY_BG_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.15,
-    g: 0.15,
-    b: 0.15,
-    a: 0.6,
+    r: 0.88,
+    g: 0.88,
+    b: 0.88,
+    a: 0.04,
 };
 
 // Tab separator line
 const TAB_SEPARATOR_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.3,
-    g: 0.3,
-    b: 0.3,
-    a: 0.5,
+    r: 0.7,
+    g: 0.7,
+    b: 0.7,
+    a: 0.07,
 };
 
 // ── Hit test result ────────────────────────────────────────────────────────
@@ -119,14 +120,15 @@ pub enum CollapsedAction {
     Clear,
     Quit,
     Expand,
+    ToggleVisibility,
     DragHandle,
 }
 
 // ── Pill element positions (computed once, reused for drawing and hit-test) ──
 
 struct PillLayout {
-    // App icon (small accent-colored rounded square)
-    icon_rect: D2D_RECT_F,
+    // Toggle visibility button
+    toggle_rect: D2D_RECT_F,
     // Drop zone (dashed border rectangle)
     drop_zone_rect: D2D_RECT_F,
     // Badge circle center + radius
@@ -146,21 +148,20 @@ fn compute_pill_layout() -> PillLayout {
     let cy = pill_h / 2.0; // vertical center
 
     // Left-to-right layout:
-    // [8px pad] [Icon 20×20] [6px] [Drop Zone ~120×34] [6px] [Badge 20×20] [6px] [Clear 24×24] [6px] [Quit 24×24] [6px] [Expand 24×24] [8px pad]
+    // [8px pad] [Drop Zone] [6px] [Badge 20×20] [6px] [Clear 24×24] [6px] [Quit 24×24] [6px] [Expand 24×24] [6px] [Toggle 32×32] [8px pad]
     let mut x = PILL_PADDING;
 
-    // App icon
-    let icon_rect = D2D_RECT_F {
-        left: x,
-        top: cy - ICON_SIZE / 2.0,
-        right: x + ICON_SIZE,
-        bottom: cy + ICON_SIZE / 2.0,
+    // Toggle visibility button (rightmost, fixed distance from right edge)
+    let toggle_rect = D2D_RECT_F {
+        left: pill_w - PILL_PADDING - TOGGLE_BUTTON_SIZE,
+        top: cy - TOGGLE_BUTTON_SIZE / 2.0,
+        right: pill_w - PILL_PADDING,
+        bottom: cy + TOGGLE_BUTTON_SIZE / 2.0,
     };
-    x += ICON_SIZE + ELEMENT_GAP;
 
     // Drop zone: calculate remaining space
-    // Total used by remaining elements:
-    // badge(20) + gap(6) + clear(24) + gap(6) + quit(24) + gap(6) + expand(24) + pad(8) = 118
+    // Total used by right-side elements:
+    // badge(20) + gap(6) + clear(24) + gap(6) + quit(24) + gap(6) + expand(24) + gap(6) + toggle(32) + pad(8) = 156
     let remaining_right = BADGE_RADIUS * 2.0
         + ELEMENT_GAP
         + BUTTON_SIZE
@@ -168,6 +169,8 @@ fn compute_pill_layout() -> PillLayout {
         + BUTTON_SIZE
         + ELEMENT_GAP
         + BUTTON_SIZE
+        + ELEMENT_GAP
+        + TOGGLE_BUTTON_SIZE
         + PILL_PADDING;
     let drop_zone_width = pill_w - x - ELEMENT_GAP - remaining_right;
     let drop_zone_height = 34.0;
@@ -211,7 +214,7 @@ fn compute_pill_layout() -> PillLayout {
     };
 
     PillLayout {
-        icon_rect,
+        toggle_rect,
         drop_zone_rect,
         badge_center_x,
         badge_center_y,
@@ -275,12 +278,53 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
     let pill_w = PILL_WIDTH as f32;
     let pill_h = PILL_HEIGHT as f32;
 
-    // ── Brushes ─────────────────────────────────────────────────────────────
+    // ── Brushes (always needed for toggle button) ──────────────────────────
 
-    let bg_brush = rt.CreateSolidColorBrush(&BG_COLOR, None).expect("bg brush");
     let text_brush = rt
         .CreateSolidColorBrush(&TEXT_COLOR, None)
         .expect("text brush");
+    let button_fmt = create_text_format(dwrite, 14.0, false).expect("button format");
+
+    // ── Toggle visibility button (•) — 32×32 with subtle border ────────────
+
+    let toggle_border_brush = rt
+        .CreateSolidColorBrush(
+            &D2D1_COLOR_F { r: 0.6, g: 0.6, b: 0.6, a: 0.08 },
+            None,
+        )
+        .expect("toggle border brush");
+    let toggle_fill_brush = rt
+        .CreateSolidColorBrush(
+            &D2D1_COLOR_F { r: 0.7, g: 0.7, b: 0.7, a: 0.01 },
+            None,
+        )
+        .expect("toggle fill brush");
+    let toggle_rounded = D2D1_ROUNDED_RECT {
+        rect: layout.toggle_rect,
+        radiusX: 4.0,
+        radiusY: 4.0,
+    };
+    rt.DrawRoundedRectangle(&toggle_rounded, &toggle_border_brush, 1.0, None);
+    rt.FillRoundedRectangle(&toggle_rounded, &toggle_fill_brush);
+
+    let toggle_text: Vec<u16> = "\u{2022}".encode_utf16().collect(); // • (bullet)
+    rt.DrawText(
+        &toggle_text,
+        &button_fmt,
+        &layout.toggle_rect,
+        &text_brush,
+        D2D1_DRAW_TEXT_OPTIONS_NONE,
+        DWRITE_MEASURING_MODE_NATURAL,
+    );
+
+    // ── When hidden, skip all other elements ────────────────────────────────
+    if state.hidden {
+        return;
+    }
+
+    // ── Remaining brushes ──────────────────────────────────────────────────
+
+    let bg_brush = rt.CreateSolidColorBrush(&BG_COLOR, None).expect("bg brush");
     let accent_brush = rt
         .CreateSolidColorBrush(&ACCENT_COLOR, None)
         .expect("accent brush");
@@ -297,7 +341,6 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
     // ── Text formats ────────────────────────────────────────────────────────
 
     let label_fmt = create_text_format(dwrite, 10.0, false).expect("label format");
-    let button_fmt = create_text_format(dwrite, 12.0, false).expect("button format");
     let badge_fmt = create_text_format(dwrite, 8.0, true).expect("badge format");
 
     // ── Background rounded rect ─────────────────────────────────────────────
@@ -313,27 +356,6 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
         radiusY: PILL_CORNER_RADIUS,
     };
     rt.FillRoundedRectangle(&bg_rounded, &bg_brush);
-
-    // ── App icon (small accent rounded square) ──────────────────────────────
-
-    let icon_rounded = D2D1_ROUNDED_RECT {
-        rect: layout.icon_rect,
-        radiusX: 4.0,
-        radiusY: 4.0,
-    };
-    rt.FillRoundedRectangle(&icon_rounded, &accent_brush);
-
-    // Draw "B" letter inside the icon
-    let icon_text: Vec<u16> = "B".encode_utf16().collect();
-    let icon_fmt = create_text_format(dwrite, 11.0, true).expect("icon format");
-    rt.DrawText(
-        &icon_text,
-        &icon_fmt,
-        &layout.icon_rect,
-        &text_brush,
-        D2D1_DRAW_TEXT_OPTIONS_NONE,
-        DWRITE_MEASURING_MODE_NATURAL,
-    );
 
     // ── Drop zone (dashed border rect) ──────────────────────────────────────
 
@@ -382,23 +404,23 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
             right: layout.badge_center_x + BADGE_RADIUS,
             bottom: layout.badge_center_y + BADGE_RADIUS,
         };
-        // White text on badge
-        let white_brush = rt
+        // Faint text on badge (stealth)
+        let badge_text_brush = rt
             .CreateSolidColorBrush(
                 &D2D1_COLOR_F {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: 1.0,
+                    r: 0.5,
+                    g: 0.5,
+                    b: 0.5,
+                    a: 0.15,
                 },
                 None,
             )
-            .expect("white brush");
+            .expect("badge text brush");
         rt.DrawText(
             &count_text,
             &badge_fmt,
             &badge_rect,
-            &white_brush,
+            &badge_text_brush,
             D2D1_DRAW_TEXT_OPTIONS_NONE,
             DWRITE_MEASURING_MODE_NATURAL,
         );
@@ -432,10 +454,10 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
     let dim_brush = rt
         .CreateSolidColorBrush(
             &D2D1_COLOR_F {
-                r: 0.9,
-                g: 0.4,
-                b: 0.4,
-                a: 0.7,
+                r: 0.7,
+                g: 0.45,
+                b: 0.45,
+                a: 0.12,
             },
             None,
         )
@@ -470,8 +492,18 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
 }
 
 /// Hit test for the collapsed pill. Returns the action for the click position.
-pub fn hit_test_collapsed(x: f32, y: f32) -> CollapsedAction {
+pub fn hit_test_collapsed(x: f32, y: f32, hidden: bool) -> CollapsedAction {
     let layout = compute_pill_layout();
+
+    // Toggle button is always active
+    if point_in_rect(x, y, &layout.toggle_rect) {
+        return CollapsedAction::ToggleVisibility;
+    }
+
+    // When hidden, only toggle and drag are available
+    if hidden {
+        return CollapsedAction::DragHandle;
+    }
 
     if point_in_rect(x, y, &layout.clear_rect) {
         return CollapsedAction::Clear;
@@ -527,6 +559,7 @@ pub enum ExpandedAction {
     DeleteEntry(usize), // entry ID
     Send,
     Collapse,
+    ToggleVisibility,
     DragHandle,
 }
 
@@ -584,6 +617,16 @@ unsafe fn create_wrap_text_format(
     Ok(format)
 }
 
+/// Compute the toggle button rect for the expanded panel.
+/// Positioned in the tab bar, at the right side (same offset from right edge as collapsed pill).
+fn expanded_toggle_rect(panel_w: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: panel_w - PILL_PADDING - TOGGLE_BUTTON_SIZE,
+        top: (TAB_BAR_HEIGHT - TOGGLE_BUTTON_SIZE) / 2.0,
+        right: panel_w - PILL_PADDING,
+        bottom: (TAB_BAR_HEIGHT + TOGGLE_BUTTON_SIZE) / 2.0,
+    }
+}
 /// Draw the expanded panel UI.
 ///
 /// # Safety
@@ -597,12 +640,53 @@ pub unsafe fn draw_expanded(
     let panel_w = PANEL_WIDTH as f32;
     let panel_h = PANEL_HEIGHT as f32;
 
-    // ── Brushes ─────────────────────────────────────────────────────────────────────
+    // ── Toggle visibility button (•) — always drawn ─────────────────────────────
 
-    let bg_brush = rt.CreateSolidColorBrush(&BG_COLOR, None).expect("bg brush");
     let text_brush = rt
         .CreateSolidColorBrush(&TEXT_COLOR, None)
         .expect("text brush");
+    let button_fmt = create_text_format(dwrite, 14.0, false).expect("button format");
+
+    let toggle_rect = expanded_toggle_rect(panel_w);
+
+    let toggle_border_brush = rt
+        .CreateSolidColorBrush(
+            &D2D1_COLOR_F { r: 0.6, g: 0.6, b: 0.6, a: 0.08 },
+            None,
+        )
+        .expect("toggle border brush");
+    let toggle_fill_brush = rt
+        .CreateSolidColorBrush(
+            &D2D1_COLOR_F { r: 0.7, g: 0.7, b: 0.7, a: 0.01 },
+            None,
+        )
+        .expect("toggle fill brush");
+    let toggle_rounded = D2D1_ROUNDED_RECT {
+        rect: toggle_rect,
+        radiusX: 4.0,
+        radiusY: 4.0,
+    };
+    rt.DrawRoundedRectangle(&toggle_rounded, &toggle_border_brush, 1.0, None);
+    rt.FillRoundedRectangle(&toggle_rounded, &toggle_fill_brush);
+
+    let toggle_text: Vec<u16> = "\u{2022}".encode_utf16().collect(); // • (bullet)
+    rt.DrawText(
+        &toggle_text,
+        &button_fmt,
+        &toggle_rect,
+        &text_brush,
+        D2D1_DRAW_TEXT_OPTIONS_NONE,
+        DWRITE_MEASURING_MODE_NATURAL,
+    );
+
+    // ── When hidden, skip all other elements ────────────────────────────────
+    if state.hidden {
+        return;
+    }
+
+    // ── Remaining brushes ──────────────────────────────────────────────────
+
+    let bg_brush = rt.CreateSolidColorBrush(&BG_COLOR, None).expect("bg brush");
     let accent_brush = rt
         .CreateSolidColorBrush(&ACCENT_COLOR, None)
         .expect("accent brush");
@@ -619,12 +703,11 @@ pub unsafe fn draw_expanded(
         .CreateSolidColorBrush(&TAB_SEPARATOR_COLOR, None)
         .expect("separator brush");
 
-    // ── Text formats ────────────────────────────────────────────────────────────────
+    // ── Text formats ────────────────────────────────────────────────────────
 
     let tab_fmt = create_text_format(dwrite, 13.0, false).expect("tab format");
     let tab_bold_fmt = create_text_format(dwrite, 13.0, true).expect("tab bold format");
     let entry_fmt = create_left_text_format(dwrite, 12.0, false).expect("entry format");
-    let button_fmt = create_text_format(dwrite, 14.0, false).expect("button format");
     let send_fmt = create_text_format(dwrite, 13.0, true).expect("send format");
     let placeholder_fmt = create_text_format(dwrite, 13.0, false).expect("placeholder format");
     let response_fmt = create_wrap_text_format(dwrite, 12.0).expect("response format");
@@ -634,7 +717,7 @@ pub unsafe fn draw_expanded(
         _ => Tab::Buffer,
     };
 
-    // ── Background ─────────────────────────────────────────────────────────────────
+    // ── Background ───────────────────────────────────────────────────────────
 
     let bg_rounded = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
@@ -648,7 +731,7 @@ pub unsafe fn draw_expanded(
     };
     rt.FillRoundedRectangle(&bg_rounded, &bg_brush);
 
-    // ── Tab bar ────────────────────────────────────────────────────────────────────
+    // ── Tab bar ──────────────────────────────────────────────────────────────
 
     // Buffer tab
     let buffer_tab_rect = D2D_RECT_F {
@@ -726,11 +809,11 @@ pub unsafe fn draw_expanded(
         rt.FillRectangle(&underline_rect, &accent_brush);
     }
 
-    // Collapse button [◀] at top-right
+    // Collapse button [◀] — to the left of toggle button
     let collapse_rect = D2D_RECT_F {
-        left: panel_w - ENTRY_PADDING - COLLAPSE_BUTTON_SIZE,
+        left: panel_w - PILL_PADDING - TOGGLE_BUTTON_SIZE - ELEMENT_GAP - COLLAPSE_BUTTON_SIZE,
         top: (TAB_BAR_HEIGHT - COLLAPSE_BUTTON_SIZE) / 2.0,
-        right: panel_w - ENTRY_PADDING,
+        right: panel_w - PILL_PADDING - TOGGLE_BUTTON_SIZE - ELEMENT_GAP,
         bottom: (TAB_BAR_HEIGHT + COLLAPSE_BUTTON_SIZE) / 2.0,
     };
     let collapse_text: Vec<u16> = "\u{25C0}".encode_utf16().collect(); // ◀
@@ -758,7 +841,7 @@ pub unsafe fn draw_expanded(
         None,
     );
 
-    // ── Content area ──────────────────────────────────────────────────────────────
+    // ── Content area ────────────────────────────────────────────────────────
 
     let content_top = TAB_BAR_HEIGHT;
     let content_bottom = panel_h - SEND_BUTTON_HEIGHT - SEND_BUTTON_MARGIN * 2.0;
@@ -828,7 +911,12 @@ pub unsafe fn draw_expanded(
 
                     // Entry text (truncated with ellipsis if needed)
                     let text_preview: String = if entry.text.len() > 60 {
-                        format!("{}...", &entry.text[..57])
+                        // Find a safe char boundary near byte 57
+                        let mut end = 57.min(entry.text.len());
+                        while end > 0 && !entry.text.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        format!("{}...", &entry.text[..end])
                     } else {
                         entry.text.clone()
                     };
@@ -898,7 +986,7 @@ pub unsafe fn draw_expanded(
     // Pop content clip
     rt.PopAxisAlignedClip();
 
-    // ── Send button (Buffer tab only) ─────────────────────────────────────────────
+    // ── Send button (Buffer tab only) ───────────────────────────────────────
 
     if active_tab == Tab::Buffer {
         let send_top = panel_h - SEND_BUTTON_MARGIN - SEND_BUTTON_HEIGHT;
@@ -931,10 +1019,10 @@ pub unsafe fn draw_expanded(
         let white_brush = rt
             .CreateSolidColorBrush(
                 &D2D1_COLOR_F {
-                    r: 1.0,
-                    g: 1.0,
-                    b: 1.0,
-                    a: if can_send { 1.0 } else { 0.4 },
+                    r: 0.5,
+                    g: 0.5,
+                    b: 0.5,
+                    a: if can_send { 0.15 } else { 0.06 },
                 },
                 None,
             )
@@ -955,11 +1043,22 @@ pub fn hit_test_expanded(x: f32, y: f32, state: &AppState, scroll_offset: f32) -
     let panel_w = PANEL_WIDTH as f32;
     let panel_h = PANEL_HEIGHT as f32;
 
+    // Toggle button is always active
+    let toggle_rect = expanded_toggle_rect(panel_w);
+    if point_in_rect(x, y, &toggle_rect) {
+        return ExpandedAction::ToggleVisibility;
+    }
+
+    // When hidden, only toggle and drag are available
+    if state.hidden {
+        return ExpandedAction::DragHandle;
+    }
+
     // Collapse button
     let collapse_rect = D2D_RECT_F {
-        left: panel_w - ENTRY_PADDING - COLLAPSE_BUTTON_SIZE,
+        left: panel_w - PILL_PADDING - TOGGLE_BUTTON_SIZE - ELEMENT_GAP - COLLAPSE_BUTTON_SIZE,
         top: (TAB_BAR_HEIGHT - COLLAPSE_BUTTON_SIZE) / 2.0,
-        right: panel_w - ENTRY_PADDING,
+        right: panel_w - PILL_PADDING - TOGGLE_BUTTON_SIZE - ELEMENT_GAP,
         bottom: (TAB_BAR_HEIGHT + COLLAPSE_BUTTON_SIZE) / 2.0,
     };
     if point_in_rect(x, y, &collapse_rect) {

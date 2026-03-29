@@ -25,6 +25,7 @@ pub struct AppState {
     pub send_state: SendState,
     pub buffer: BufferStore,
     pub last_response: Option<String>,
+    pub hidden: bool,
     last_tab: Tab,
 }
 
@@ -35,6 +36,7 @@ impl AppState {
             send_state: SendState::Idle,
             buffer: BufferStore::new(),
             last_response: None,
+            hidden: false,
             last_tab: Tab::Buffer,
         }
     }
@@ -53,6 +55,11 @@ impl AppState {
                 self.dock_state = DockState::Collapsed;
             }
         }
+    }
+
+    /// Toggle visibility of all UI elements except the toggle button itself.
+    pub fn toggle_hidden(&mut self) {
+        self.hidden = !self.hidden;
     }
 
     /// Force collapse the dock.

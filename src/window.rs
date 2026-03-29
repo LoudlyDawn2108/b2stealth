@@ -112,7 +112,7 @@ fn render_current_state(hwnd: HWND, wnd: &mut WndState) {
 }
 
 /// Resize the window and graphics pipeline for the given dock state.
-/// Keeps the top-left corner of the window in the same position.
+/// Keeps the top-right corner of the window in the same position.
 fn resize_for_state(hwnd: HWND, wnd: &mut WndState, new_w: i32, new_h: i32) {
     let _ = wnd.graphics.resize(new_w, new_h);
     // Safety: GetWindowRect and SetWindowPos are standard Win32 APIs on main thread.
@@ -122,7 +122,7 @@ fn resize_for_state(hwnd: HWND, wnd: &mut WndState, new_w: i32, new_h: i32) {
         let _ = SetWindowPos(
             hwnd,
             None,
-            rc.left,
+            rc.right - new_w,
             rc.top,
             new_w,
             new_h,
@@ -132,227 +132,266 @@ fn resize_for_state(hwnd: HWND, wnd: &mut WndState, new_w: i32, new_h: i32) {
 }
 
 extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // Safety: All Win32 API calls in this function are on the main thread (STA).
-    unsafe {
-        match msg {
-            WM_DESTROY => {
-                // Safety: Revoke OLE drop target before window destruction.
-                let _ = crate::drop_target::unregister_drop_target(hwnd);
-                PostQuitMessage(0);
-                LRESULT(0)
-            }
-            WM_ERASEBKGND => {
-                // Prevent GDI background erase — we draw everything via D2D + ULW
-                LRESULT(1)
-            }
-            WM_LBUTTONDOWN => {
-                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-                if ptr != 0 {
-                    let x = (lparam.0 & 0xFFFF) as i16 as f32;
-                    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+    // Wrap the entire handler in catch_unwind to prevent panics from crossing
+    // the extern "system" FFI boundary, which is undefined behavior and causes
+    // STATUS_STACK_BUFFER_OVERRUN on Windows.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // Safety: All Win32 API calls in this function are on the main thread (STA).
+        unsafe { wnd_proc_inner(hwnd, msg, wparam, lparam) }
+    }));
+    match result {
+        Ok(lresult) => lresult,
+        Err(e) => {
+            let msg_str = if let Some(s) = e.downcast_ref::<&str>() {
+                s.to_string()
+            } else if let Some(s) = e.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "unknown panic".to_string()
+            };
+            eprintln!("[b2stealth] WndProc panic: {msg_str}");
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+    }
+}
 
-                    let wnd = &*(ptr as *const WndState);
-                    let dock_state = {
-                        let state = wnd.state.lock().expect("lock for hit test");
-                        state.dock_state
-                    };
+/// Inner wnd_proc implementation, separated so catch_unwind can wrap it.
+///
+/// # Safety
+/// All Win32 API calls are on the main STA thread.
+unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_DESTROY => {
+            // Safety: Revoke OLE drop target before window destruction.
+            let _ = crate::drop_target::unregister_drop_target(hwnd);
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => {
+            // Prevent GDI background erase — we draw everything via D2D + ULW
+            LRESULT(1)
+        }
+        WM_LBUTTONDOWN => {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if ptr != 0 {
+                let x = (lparam.0 & 0xFFFF) as i16 as f32;
+                let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
 
-                    match dock_state {
-                        DockState::Collapsed => {
-                            let action = ui::hit_test_collapsed(x, y);
-                            if action == ui::CollapsedAction::DragHandle {
-                                // Safety: ReleaseCapture + SendMessage for window dragging.
-                                let _ = ReleaseCapture();
-                                let _ = SendMessageW(
-                                    hwnd,
-                                    WM_NCLBUTTONDOWN,
-                                    Some(WPARAM(HTCAPTION as usize)),
-                                    Some(LPARAM(0)),
-                                );
-                            }
-                            // For button actions, wait for WM_LBUTTONUP
+                let wnd = &*(ptr as *const WndState);
+                let (dock_state, hidden) = {
+                    let state = wnd.state.lock().expect("lock for hit test");
+                    (state.dock_state, state.hidden)
+                };
+
+                match dock_state {
+                    DockState::Collapsed => {
+                        let action = ui::hit_test_collapsed(x, y, hidden);
+                        if action == ui::CollapsedAction::DragHandle {
+                            // Safety: ReleaseCapture + SendMessage for window dragging.
+                            let _ = ReleaseCapture();
+                            let _ = SendMessageW(
+                                hwnd,
+                                WM_NCLBUTTONDOWN,
+                                Some(WPARAM(HTCAPTION as usize)),
+                                Some(LPARAM(0)),
+                            );
                         }
-                        DockState::Expanded { .. } => {
-                            let state = wnd.state.lock().expect("lock for expanded hit");
-                            let action =
-                                ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
-                            drop(state);
-                            if action == ui::ExpandedAction::DragHandle {
-                                let _ = ReleaseCapture();
-                                let _ = SendMessageW(
-                                    hwnd,
-                                    WM_NCLBUTTONDOWN,
-                                    Some(WPARAM(HTCAPTION as usize)),
-                                    Some(LPARAM(0)),
-                                );
-                            }
-                        }
+                        // For button actions, wait for WM_LBUTTONUP
                     }
-                } else {
-                    // No state yet — allow dragging as before
-                    let _ = ReleaseCapture();
-                    let _ = SendMessageW(
-                        hwnd,
-                        WM_NCLBUTTONDOWN,
-                        Some(WPARAM(HTCAPTION as usize)),
-                        Some(LPARAM(0)),
-                    );
-                }
-                LRESULT(0)
-            }
-            WM_LBUTTONUP => {
-                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-                if ptr != 0 {
-                    let x = (lparam.0 & 0xFFFF) as i16 as f32;
-                    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
-
-                    let wnd = &mut *(ptr as *mut WndState);
-                    let dock_state = {
-                        let state = wnd.state.lock().expect("lock for hit test");
-                        state.dock_state
-                    };
-
-                    match dock_state {
-                        DockState::Collapsed => {
-                            let action = ui::hit_test_collapsed(x, y);
-                            match action {
-                                ui::CollapsedAction::Clear => {
-                                    let mut state = wnd.state.lock().expect("lock for clear");
-                                    state.clear_buffer();
-                                    drop(state);
-                                    render_current_state(hwnd, wnd);
-                                }
-                                ui::CollapsedAction::Quit => {
-                                    // Safety: DestroyWindow triggers WM_DESTROY for cleanup.
-                                    let _ = DestroyWindow(hwnd);
-                                }
-                                ui::CollapsedAction::Expand => {
-                                    {
-                                        let mut state = wnd.state.lock().expect("lock for expand");
-                                        state.toggle_expand();
-                                    }
-                                    wnd.scroll_state = ui::ScrollState::new();
-                                    resize_for_state(hwnd, wnd, ui::PANEL_WIDTH, ui::PANEL_HEIGHT);
-                                    render_current_state(hwnd, wnd);
-                                }
-                                ui::CollapsedAction::DragHandle => {
-                                    // No action on mouse up for drag areas
-                                }
-                            }
-                        }
-                        DockState::Expanded { .. } => {
-                            let state = wnd.state.lock().expect("lock for expanded hit");
-                            let action =
-                                ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
-                            drop(state);
-                            match action {
-                                ui::ExpandedAction::Collapse => {
-                                    {
-                                        let mut state =
-                                            wnd.state.lock().expect("lock for collapse");
-                                        state.toggle_expand();
-                                    }
-                                    wnd.scroll_state = ui::ScrollState::new();
-                                    resize_for_state(hwnd, wnd, ui::PILL_WIDTH, ui::PILL_HEIGHT);
-                                    render_current_state(hwnd, wnd);
-                                }
-                                ui::ExpandedAction::SelectTab(tab) => {
-                                    {
-                                        let mut state = wnd.state.lock().expect("lock for tab");
-                                        state.set_tab(tab);
-                                    }
-                                    wnd.scroll_state = ui::ScrollState::new();
-                                    render_current_state(hwnd, wnd);
-                                }
-                                ui::ExpandedAction::DeleteEntry(id) => {
-                                    {
-                                        let mut state = wnd.state.lock().expect("lock for delete");
-                                        state.remove_entry(id);
-                                    }
-                                    render_current_state(hwnd, wnd);
-                                }
-                                ui::ExpandedAction::Send => {
-                                    let entries: Vec<String> = {
-                                        let mut state = wnd.state.lock().expect("lock for send");
-                                        if !state.start_send() {
-                                            return LRESULT(0);
-                                        }
-                                        state
-                                            .buffer
-                                            .entries()
-                                            .iter()
-                                            .map(|e| e.text.clone())
-                                            .collect()
-                                    };
-                                    // Re-render to show "Sending..."
-                                    render_current_state(hwnd, wnd);
-                                    // Synchronous mock call (V1 acceptable)
-                                    let client = MockApiClient;
-                                    let result = client.send(&entries);
-                                    {
-                                        let mut state =
-                                            wnd.state.lock().expect("lock for send complete");
-                                        match result {
-                                            Ok(response) => state.complete_send(Ok(response.text)),
-                                            Err(e) => state.complete_send(Err(e.to_string())),
-                                        }
-                                        // Switch to Response tab after send
-                                        state.set_tab(Tab::Response);
-                                    }
-                                    wnd.scroll_state = ui::ScrollState::new();
-                                    render_current_state(hwnd, wnd);
-                                }
-                                ui::ExpandedAction::DragHandle => {
-                                    // No action on mouse up for drag areas
-                                }
-                            }
+                    DockState::Expanded { .. } => {
+                        let state = wnd.state.lock().expect("lock for expanded hit");
+                        let action =
+                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
+                        drop(state);
+                        if action == ui::ExpandedAction::DragHandle {
+                            let _ = ReleaseCapture();
+                            let _ = SendMessageW(
+                                hwnd,
+                                WM_NCLBUTTONDOWN,
+                                Some(WPARAM(HTCAPTION as usize)),
+                                Some(LPARAM(0)),
+                            );
                         }
                     }
                 }
-                LRESULT(0)
+            } else {
+                // No state yet — allow dragging as before
+                let _ = ReleaseCapture();
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_NCLBUTTONDOWN,
+                    Some(WPARAM(HTCAPTION as usize)),
+                    Some(LPARAM(0)),
+                );
             }
-            WM_APP_RERENDER => {
-                // Custom message: re-render after state change (e.g., drop target added text)
-                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-                if ptr != 0 {
-                    let wnd = &mut *(ptr as *mut WndState);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if ptr != 0 {
+                let x = (lparam.0 & 0xFFFF) as i16 as f32;
+                let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+
+                let wnd = &mut *(ptr as *mut WndState);
+                let (dock_state, hidden) = {
+                    let state = wnd.state.lock().expect("lock for hit test");
+                    (state.dock_state, state.hidden)
+                };
+
+                match dock_state {
+                    DockState::Collapsed => {
+                        let action = ui::hit_test_collapsed(x, y, hidden);
+                        match action {
+                            ui::CollapsedAction::Clear => {
+                                let mut state = wnd.state.lock().expect("lock for clear");
+                                state.clear_buffer();
+                                drop(state);
+                                render_current_state(hwnd, wnd);
+                            }
+                            ui::CollapsedAction::Quit => {
+                                // Safety: DestroyWindow triggers WM_DESTROY for cleanup.
+                                let _ = DestroyWindow(hwnd);
+                            }
+                            ui::CollapsedAction::Expand => {
+                                {
+                                    let mut state = wnd.state.lock().expect("lock for expand");
+                                    state.toggle_expand();
+                                }
+                                wnd.scroll_state = ui::ScrollState::new();
+                                resize_for_state(hwnd, wnd, ui::PANEL_WIDTH, ui::PANEL_HEIGHT);
+                                render_current_state(hwnd, wnd);
+                            }
+                            ui::CollapsedAction::ToggleVisibility => {
+                                {
+                                    let mut state = wnd.state.lock().expect("lock for toggle");
+                                    state.toggle_hidden();
+                                }
+                                render_current_state(hwnd, wnd);
+                            }
+                            ui::CollapsedAction::DragHandle => {
+                                // No action on mouse up for drag areas
+                            }
+                        }
+                    }
+                    DockState::Expanded { .. } => {
+                        let state = wnd.state.lock().expect("lock for expanded hit");
+                        let action =
+                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
+                        drop(state);
+                        match action {
+                            ui::ExpandedAction::Collapse => {
+                                {
+                                    let mut state =
+                                        wnd.state.lock().expect("lock for collapse");
+                                    state.toggle_expand();
+                                }
+                                wnd.scroll_state = ui::ScrollState::new();
+                                resize_for_state(hwnd, wnd, ui::PILL_WIDTH, ui::PILL_HEIGHT);
+                                render_current_state(hwnd, wnd);
+                            }
+                            ui::ExpandedAction::SelectTab(tab) => {
+                                {
+                                    let mut state = wnd.state.lock().expect("lock for tab");
+                                    state.set_tab(tab);
+                                }
+                                wnd.scroll_state = ui::ScrollState::new();
+                                render_current_state(hwnd, wnd);
+                            }
+                            ui::ExpandedAction::DeleteEntry(id) => {
+                                {
+                                    let mut state = wnd.state.lock().expect("lock for delete");
+                                    state.remove_entry(id);
+                                }
+                                render_current_state(hwnd, wnd);
+                            }
+                            ui::ExpandedAction::Send => {
+                                let entries: Vec<String> = {
+                                    let mut state = wnd.state.lock().expect("lock for send");
+                                    if !state.start_send() {
+                                        return LRESULT(0);
+                                    }
+                                    state
+                                        .buffer
+                                        .entries()
+                                        .iter()
+                                        .map(|e| e.text.clone())
+                                        .collect()
+                                };
+                                // Re-render to show "Sending..."
+                                render_current_state(hwnd, wnd);
+                                // Synchronous mock call (V1 acceptable)
+                                let client = MockApiClient;
+                                let result = client.send(&entries);
+                                {
+                                    let mut state =
+                                        wnd.state.lock().expect("lock for send complete");
+                                    match result {
+                                        Ok(response) => state.complete_send(Ok(response.text)),
+                                        Err(e) => state.complete_send(Err(e.to_string())),
+                                    }
+                                    // Switch to Response tab after send
+                                    state.set_tab(Tab::Response);
+                                }
+                                wnd.scroll_state = ui::ScrollState::new();
+                                render_current_state(hwnd, wnd);
+                            }
+                            ui::ExpandedAction::ToggleVisibility => {
+                                {
+                                    let mut state = wnd.state.lock().expect("lock for toggle");
+                                    state.toggle_hidden();
+                                }
+                                render_current_state(hwnd, wnd);
+                            }
+                            ui::ExpandedAction::DragHandle => {
+                                // No action on mouse up for drag areas
+                            }
+                        }
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_APP_RERENDER => {
+            // Custom message: re-render after state change (e.g., drop target added text)
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if ptr != 0 {
+                let wnd = &mut *(ptr as *mut WndState);
+                render_current_state(hwnd, wnd);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if ptr != 0 {
+                let wnd = &mut *(ptr as *mut WndState);
+                let dock_state = {
+                    let state = wnd.state.lock().expect("lock for scroll");
+                    state.dock_state
+                };
+                if matches!(dock_state, DockState::Expanded { .. }) {
+                    // HIWORD of wParam is the wheel delta (120 = one notch)
+                    let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
+                    let scroll_amount = -(delta as f32) / 120.0 * 40.0; // 40px per notch
+                    wnd.scroll_state.scroll_by(scroll_amount);
+
+                    // Update max scroll based on content
+                    {
+                        let state = wnd.state.lock().expect("lock for scroll update");
+                        let entry_gap = 4.0_f32;
+                        let content_top = ui::TAB_BAR_HEIGHT;
+                        let panel_h = ui::PANEL_HEIGHT as f32;
+                        let content_bottom =
+                            panel_h - ui::SEND_BUTTON_HEIGHT - ui::SEND_BUTTON_MARGIN * 2.0;
+                        let visible = content_bottom - content_top;
+                        let total = ui::ENTRY_PADDING
+                            + (state.buffer.len() as f32) * (ui::ENTRY_HEIGHT + entry_gap);
+                        wnd.scroll_state.update_max(total, visible);
+                    }
                     render_current_state(hwnd, wnd);
                 }
-                LRESULT(0)
             }
-            WM_MOUSEWHEEL => {
-                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-                if ptr != 0 {
-                    let wnd = &mut *(ptr as *mut WndState);
-                    let dock_state = {
-                        let state = wnd.state.lock().expect("lock for scroll");
-                        state.dock_state
-                    };
-                    if matches!(dock_state, DockState::Expanded { .. }) {
-                        // HIWORD of wParam is the wheel delta (120 = one notch)
-                        let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
-                        let scroll_amount = -(delta as f32) / 120.0 * 40.0; // 40px per notch
-                        wnd.scroll_state.scroll_by(scroll_amount);
-
-                        // Update max scroll based on content
-                        {
-                            let state = wnd.state.lock().expect("lock for scroll update");
-                            let entry_gap = 4.0_f32;
-                            let content_top = ui::TAB_BAR_HEIGHT;
-                            let panel_h = ui::PANEL_HEIGHT as f32;
-                            let content_bottom =
-                                panel_h - ui::SEND_BUTTON_HEIGHT - ui::SEND_BUTTON_MARGIN * 2.0;
-                            let visible = content_bottom - content_top;
-                            let total = ui::ENTRY_PADDING
-                                + (state.buffer.len() as f32) * (ui::ENTRY_HEIGHT + entry_gap);
-                            wnd.scroll_state.update_max(total, visible);
-                        }
-                        render_current_state(hwnd, wnd);
-                    }
-                }
-                LRESULT(0)
-            }
-            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+            LRESULT(0)
         }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }

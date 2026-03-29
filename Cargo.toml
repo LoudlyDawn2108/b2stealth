@@ -25,6 +25,7 @@ features = [
 [dependencies]
 tray-icon = "0.19"
 windows-core = "0.62"
+windows-numerics = "0.3"
 
 [profile.release]
 opt-level = "s"

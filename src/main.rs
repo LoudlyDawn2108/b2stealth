@@ -13,18 +13,15 @@ mod window;
 use std::sync::{Arc, Mutex};
 
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
-use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, ShowWindow, TranslateMessage, MSG, SW_HIDE,
+    DispatchMessageW, GetMessageW, PostMessageW, ShowWindow, TranslateMessage, MSG, SW_HIDE,
     SW_SHOWNOACTIVATE,
 };
 
 fn main() {
-    // OleInitialize must be called FIRST — it initializes COM in STA mode
-    // and is required for OLE drag-drop (RegisterDragDrop returns E_OUTOFMEMORY without it)
-    // Safety: OleInitialize(None) initializes OLE on the current thread.
+    // Safety: OleInitialize(None) initializes OLE on the current thread (STA mode).
     // Must be called before any OLE/COM operations.
     unsafe {
         OleInitialize(None).expect("Failed to initialize OLE");
@@ -33,7 +30,10 @@ fn main() {
     // Create the transparent layered window
     let hwnd = window::create_window().expect("Failed to create window");
 
-    // Create shared buffer for drag-drop
+    // Create shared app state
+    let app_state = Arc::new(Mutex::new(app::AppState::new()));
+
+    // Create shared buffer reference (backed by AppState's buffer via Arc<Mutex<AppState>>)
     let buffer = Arc::new(Mutex::new(buffer::BufferStore::new()));
 
     // Register OLE drop target for text drag-and-drop
@@ -41,46 +41,67 @@ fn main() {
         .expect("Failed to register drop target");
 
     // Initialize D2D graphics pipeline
-    let mut gfx = graphics::Graphics::new(300, 50).expect("Failed to initialize graphics");
+    let gfx = graphics::Graphics::new(300, 50).expect("Failed to initialize graphics");
 
-    // Validation draw: semi-transparent dark rounded rectangle
-    gfx.render(hwnd, |target| unsafe {
-        let brush = target
-            .CreateSolidColorBrush(
-                &D2D1_COLOR_F {
-                    r: 0.12,
-                    g: 0.12,
-                    b: 0.12,
-                    a: 0.7,
-                },
-                None,
-            )
-            .expect("Failed to create brush");
+    // Set up WndState and store pointer in window's user data
+    let mut wnd_state = window::WndState {
+        state: app_state.clone(),
+        graphics: gfx,
+    };
 
-        let rounded_rect = D2D1_ROUNDED_RECT {
-            rect: D2D_RECT_F {
-                left: 0.0,
-                top: 0.0,
-                right: 300.0,
-                bottom: 50.0,
-            },
-            radiusX: 12.0,
-            radiusY: 12.0,
-        };
+    // Safety: wnd_state lives on the stack until after the message loop exits,
+    // which is the entire lifetime of the window. The pointer is valid for that duration.
+    unsafe {
+        window::set_wnd_state(hwnd, &mut wnd_state as *mut window::WndState);
+    }
 
-        target.FillRoundedRectangle(&rounded_rect, &brush);
-    })
-    .expect("Failed to render validation draw");
+    // Initial render of the collapsed pill
+    {
+        let state = app_state.lock().expect("lock for initial render");
+        let dwrite = wnd_state.graphics.dwrite_factory.clone();
+        // Safety: D2D render calls on main thread, single-threaded rendering.
+        let _ = wnd_state.graphics.render(hwnd, |rt| unsafe {
+            ui::draw_collapsed(rt, &dwrite, &state);
+        });
+    }
+
     // Create system tray icon
     let _tray = tray::TrayManager::new().expect("Failed to create tray icon");
 
+    // Synchronize drop-target buffer with app state:
+    // When the drop target adds text, it goes into the separate BufferStore.
+    // We need to sync this into AppState and trigger a re-render.
+    // The drop target will post WM_APP_RERENDER after adding text.
+    // We handle the sync in the message loop.
+    let drop_buffer = buffer;
+
     // Message loop
     let mut dock_visible = true;
+    // Safety: Win32 message loop. All calls are on the main STA thread.
     unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+
+            // Sync drop buffer → app state (check if drop buffer has new entries)
+            {
+                let mut drop_buf = drop_buffer.lock().expect("lock drop buffer");
+                if !drop_buf.is_empty() {
+                    let mut state = app_state.lock().expect("lock app state for sync");
+                    // Move all entries from drop buffer to app state
+                    let entries: Vec<String> =
+                        drop_buf.entries().iter().map(|e| e.text.clone()).collect();
+                    drop_buf.clear();
+                    drop(drop_buf);
+                    for text in entries {
+                        state.add_text(text);
+                    }
+                    drop(state);
+                    // Trigger re-render
+                    let _ = PostMessageW(Some(hwnd), window::WM_APP_RERENDER, WPARAM(0), LPARAM(0));
+                }
+            }
 
             // Check for tray icon events after dispatching messages
             if let Ok(TrayIconEvent::Click {
@@ -97,6 +118,9 @@ fn main() {
                 }
             }
         }
+
+        // Clear the user data pointer before wnd_state goes out of scope
+        window::set_wnd_state(hwnd, std::ptr::null_mut());
 
         OleUninitialize();
     }

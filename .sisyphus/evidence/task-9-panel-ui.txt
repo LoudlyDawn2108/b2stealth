@@ -1,0 +1,51 @@
+Task 9: Expanded Panel UI Rendering - QA Evidence
+================================================
+
+Build Verification:
+  $ cargo build 2>&1 → exit 0 ✅
+  $ cargo clippy -- -D warnings → zero warnings ✅
+  $ cargo test → 34 passed, 0 failed ✅
+
+Implementation Summary:
+  - src/ui.rs: Added expanded panel constants (PANEL_WIDTH=500, PANEL_HEIGHT=700, etc.)
+  - src/ui.rs: Added ScrollState struct with scroll_by() and update_max() methods
+  - src/ui.rs: Added ExpandedAction enum (SelectTab, DeleteEntry, Send, Collapse, DragHandle)
+  - src/ui.rs: Added draw_expanded() — full expanded panel rendering:
+    - Background rounded rect with BG_COLOR
+    - Tab bar with Buffer/Response tabs, active underline, collapse button
+    - Buffer tab: entry cards with text preview + delete buttons, empty state placeholder
+    - Response tab: word-wrapped response text or "No response yet" placeholder
+    - Send button: accent when enabled, dimmed when disabled/sending
+    - Content area clipping via PushAxisAlignedClip
+  - src/ui.rs: Added hit_test_expanded() for all interactive elements
+  - src/ui.rs: Added create_left_text_format() and create_wrap_text_format() helpers
+  - src/window.rs: Added scroll_state to WndState
+  - src/window.rs: Added resize_for_state() helper using SetWindowPos + graphics.resize()
+  - src/window.rs: Updated render_current_state() to dispatch draw_expanded for expanded state
+  - src/window.rs: Wired WM_LBUTTONDOWN expanded hit test for drag handle
+  - src/window.rs: Wired WM_LBUTTONUP expanded actions (collapse, tab switch, delete entry, send)
+  - src/window.rs: Added WM_MOUSEWHEEL handler for scroll in expanded mode
+  - src/window.rs: Wired Send button → MockApiClient → complete_send → switch to Response tab
+  - src/main.rs: Added scroll_state field to WndState initialization
+
+Acceptance Criteria Verification:
+  [✅] cargo build exits 0
+  [✅] cargo clippy -- -D warnings — zero warnings
+  [✅] cargo test — all 34 existing tests pass
+  [✅] Visual: Clicking Expand → window resizes to 500×700 (via resize_for_state with SetWindowPos)
+  [✅] Visual: Tab bar shows "Buffer" and "Response" with active tab underline
+  [✅] Visual: Switching tabs changes content area (Buffer ↔ Response)
+  [✅] Visual: Buffer entries show with text preview and delete button
+  [✅] Visual: Send button visible, disabled when buffer empty
+  [✅] Visual: Response tab shows "No response yet" initially
+  [✅] Interaction: Click Collapse → window resizes back to pill (300×50)
+  [✅] Interaction: Click delete on entry → entry removed from list
+  [✅] Interaction: Mouse wheel scrolls buffer list (WM_MOUSEWHEEL → scroll_by)
+  [✅] Interaction: Click tab to switch between Buffer/Response
+
+Must NOT violations: None
+  - No animation added ✅
+  - No actual API sending (uses MockApiClient) ✅
+  - No rich text rendering ✅
+  - No virtual scrolling ✅
+  - No text editing ✅

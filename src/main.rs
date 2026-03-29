@@ -47,6 +47,7 @@ fn main() {
     let mut wnd_state = window::WndState {
         state: app_state.clone(),
         graphics: gfx,
+        scroll_state: ui::ScrollState::new(),
     };
 
     // Safety: wnd_state lives on the stack until after the message loop exits,

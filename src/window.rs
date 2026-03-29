@@ -3,21 +3,23 @@
 use std::sync::{Arc, Mutex};
 
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetWindowLongPtrW, LoadCursorW, PostQuitMessage,
-    RegisterClassExW, SendMessageW, SetWindowLongPtrW, ShowWindow, CS_HREDRAW, CS_VREDRAW,
-    GWLP_USERDATA, IDC_ARROW, SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_NCLBUTTONDOWN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    CreateWindowExW, DefWindowProcW, GetWindowLongPtrW, GetWindowRect, LoadCursorW,
+    PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOZORDER, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetSystemMetrics, HTCAPTION, SM_CXSCREEN, SM_CYSCREEN,
 };
 
-use crate::app::{AppState, DockState};
+use crate::api::{ApiClient, MockApiClient};
+use crate::app::{AppState, DockState, Tab};
 use crate::graphics::Graphics;
 use crate::ui;
 
@@ -31,6 +33,7 @@ pub const WM_APP_RERENDER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP
 pub struct WndState {
     pub state: Arc<Mutex<AppState>>,
     pub graphics: Graphics,
+    pub scroll_state: ui::ScrollState,
 }
 
 pub fn create_window() -> windows::core::Result<HWND> {
@@ -95,6 +98,7 @@ fn render_current_state(hwnd: HWND, wnd: &mut WndState) {
     // Clone the dwrite_factory COM reference before borrowing graphics mutably.
     // IDWriteFactory::clone() is just an AddRef — very cheap.
     let dwrite = wnd.graphics.dwrite_factory.clone();
+    let scroll_offset = wnd.scroll_state.offset;
     // Safety: D2D render calls. Single-threaded, called from WndProc on main thread.
     let _ = wnd.graphics.render(hwnd, |rt| unsafe {
         match state.dock_state {
@@ -102,11 +106,30 @@ fn render_current_state(hwnd: HWND, wnd: &mut WndState) {
                 ui::draw_collapsed(rt, &dwrite, &state);
             }
             DockState::Expanded { .. } => {
-                // Expanded rendering will be added in Task 9
-                ui::draw_collapsed(rt, &dwrite, &state);
+                ui::draw_expanded(rt, &dwrite, &state, scroll_offset);
             }
         }
     });
+}
+
+/// Resize the window and graphics pipeline for the given dock state.
+/// Keeps the top-left corner of the window in the same position.
+fn resize_for_state(hwnd: HWND, wnd: &mut WndState, new_w: i32, new_h: i32) {
+    let _ = wnd.graphics.resize(new_w, new_h);
+    // Safety: GetWindowRect and SetWindowPos are standard Win32 APIs on main thread.
+    unsafe {
+        let mut rc = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rc);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            rc.left,
+            rc.top,
+            new_w,
+            new_h,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+    }
 }
 
 extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -151,15 +174,18 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             // For button actions, wait for WM_LBUTTONUP
                         }
                         DockState::Expanded { .. } => {
-                            // Expanded hit test will be added in Task 9
-                            // For now, allow dragging
-                            let _ = ReleaseCapture();
-                            let _ = SendMessageW(
-                                hwnd,
-                                WM_NCLBUTTONDOWN,
-                                Some(WPARAM(HTCAPTION as usize)),
-                                Some(LPARAM(0)),
-                            );
+                            let state = wnd.state.lock().expect("lock for expanded hit");
+                            let action = ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
+                            drop(state);
+                            if action == ui::ExpandedAction::DragHandle {
+                                let _ = ReleaseCapture();
+                                let _ = SendMessageW(
+                                    hwnd,
+                                    WM_NCLBUTTONDOWN,
+                                    Some(WPARAM(HTCAPTION as usize)),
+                                    Some(LPARAM(0)),
+                                );
+                            }
                         }
                     }
                 } else {
@@ -205,7 +231,8 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                                         let mut state = wnd.state.lock().expect("lock for expand");
                                         state.toggle_expand();
                                     }
-                                    // Resize will be wired in Task 9
+                                    wnd.scroll_state = ui::ScrollState::new();
+                                    resize_for_state(hwnd, wnd, ui::PANEL_WIDTH, ui::PANEL_HEIGHT);
                                     render_current_state(hwnd, wnd);
                                 }
                                 ui::CollapsedAction::DragHandle => {
@@ -214,7 +241,63 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                             }
                         }
                         DockState::Expanded { .. } => {
-                            // Expanded hit test will be added in Task 9
+                            let state = wnd.state.lock().expect("lock for expanded hit");
+                            let action = ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset);
+                            drop(state);
+                            match action {
+                                ui::ExpandedAction::Collapse => {
+                                    {
+                                        let mut state = wnd.state.lock().expect("lock for collapse");
+                                        state.toggle_expand();
+                                    }
+                                    wnd.scroll_state = ui::ScrollState::new();
+                                    resize_for_state(hwnd, wnd, ui::PILL_WIDTH, ui::PILL_HEIGHT);
+                                    render_current_state(hwnd, wnd);
+                                }
+                                ui::ExpandedAction::SelectTab(tab) => {
+                                    {
+                                        let mut state = wnd.state.lock().expect("lock for tab");
+                                        state.set_tab(tab);
+                                    }
+                                    wnd.scroll_state = ui::ScrollState::new();
+                                    render_current_state(hwnd, wnd);
+                                }
+                                ui::ExpandedAction::DeleteEntry(id) => {
+                                    {
+                                        let mut state = wnd.state.lock().expect("lock for delete");
+                                        state.remove_entry(id);
+                                    }
+                                    render_current_state(hwnd, wnd);
+                                }
+                                ui::ExpandedAction::Send => {
+                                    let entries: Vec<String> = {
+                                        let mut state = wnd.state.lock().expect("lock for send");
+                                        if !state.start_send() {
+                                            return LRESULT(0);
+                                        }
+                                        state.buffer.entries().iter().map(|e| e.text.clone()).collect()
+                                    };
+                                    // Re-render to show "Sending..."
+                                    render_current_state(hwnd, wnd);
+                                    // Synchronous mock call (V1 acceptable)
+                                    let client = MockApiClient;
+                                    let result = client.send(&entries);
+                                    {
+                                        let mut state = wnd.state.lock().expect("lock for send complete");
+                                        match result {
+                                            Ok(response) => state.complete_send(Ok(response.text)),
+                                            Err(e) => state.complete_send(Err(e.to_string())),
+                                        }
+                                        // Switch to Response tab after send
+                                        state.set_tab(Tab::Response);
+                                    }
+                                    wnd.scroll_state = ui::ScrollState::new();
+                                    render_current_state(hwnd, wnd);
+                                }
+                                ui::ExpandedAction::DragHandle => {
+                                    // No action on mouse up for drag areas
+                                }
+                            }
                         }
                     }
                 }
@@ -226,6 +309,36 @@ extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
                 if ptr != 0 {
                     let wnd = &mut *(ptr as *mut WndState);
                     render_current_state(hwnd, wnd);
+                }
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+                if ptr != 0 {
+                    let wnd = &mut *(ptr as *mut WndState);
+                    let dock_state = {
+                        let state = wnd.state.lock().expect("lock for scroll");
+                        state.dock_state
+                    };
+                    if matches!(dock_state, DockState::Expanded { .. }) {
+                        // HIWORD of wParam is the wheel delta (120 = one notch)
+                        let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
+                        let scroll_amount = -(delta as f32) / 120.0 * 40.0; // 40px per notch
+                        wnd.scroll_state.scroll_by(scroll_amount);
+
+                        // Update max scroll based on content
+                        {
+                            let state = wnd.state.lock().expect("lock for scroll update");
+                            let entry_gap = 4.0_f32;
+                            let content_top = ui::TAB_BAR_HEIGHT;
+                            let panel_h = ui::PANEL_HEIGHT as f32;
+                            let content_bottom = panel_h - ui::SEND_BUTTON_HEIGHT - ui::SEND_BUTTON_MARGIN * 2.0;
+                            let visible = content_bottom - content_top;
+                            let total = ui::ENTRY_PADDING + (state.buffer.len() as f32) * (ui::ENTRY_HEIGHT + entry_gap);
+                            wnd.scroll_state.update_max(total, visible);
+                        }
+                        render_current_state(hwnd, wnd);
+                    }
                 }
                 LRESULT(0)
             }

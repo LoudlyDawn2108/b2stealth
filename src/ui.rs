@@ -1,6 +1,6 @@
 // UI layout and drawing
 
-use crate::app::AppState;
+use crate::app::{AppState, DockState, SendState, Tab};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DCRenderTarget, ID2D1Factory, ID2D1StrokeStyle, D2D1_CAP_STYLE_FLAT, D2D1_DASH_STYLE_DASH,
@@ -10,7 +10,8 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_WRAP,
 };
 
 // ── Layout constants (collapsed pill: 300×50) ──────────────────────────────
@@ -63,6 +64,52 @@ const DROP_ZONE_ACTIVE_BORDER: D2D1_COLOR_F = D2D1_COLOR_F {
     g: 0.6,
     b: 1.0,
     a: 0.6,
+};
+
+// ── Layout constants (expanded panel: 500×700) ──────────────────────────────
+
+pub const PANEL_WIDTH: i32 = 500;
+pub const PANEL_HEIGHT: i32 = 700;
+pub const TAB_BAR_HEIGHT: f32 = 40.0;
+pub const TAB_WIDTH: f32 = 100.0;
+pub const TAB_UNDERLINE_HEIGHT: f32 = 3.0;
+pub const ENTRY_HEIGHT: f32 = 48.0;
+pub const ENTRY_PADDING: f32 = 12.0;
+pub const SEND_BUTTON_HEIGHT: f32 = 44.0;
+pub const SEND_BUTTON_MARGIN: f32 = 12.0;
+pub const SCROLL_BAR_WIDTH: f32 = 6.0;
+pub const COLLAPSE_BUTTON_SIZE: f32 = 28.0;
+
+// Dim text color for placeholders
+const DIM_TEXT_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 0.5,
+    g: 0.5,
+    b: 0.5,
+    a: 0.6,
+};
+
+// Disabled button color
+const DISABLED_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 0.3,
+    g: 0.3,
+    b: 0.3,
+    a: 0.5,
+};
+
+// Entry card background
+const ENTRY_BG_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 0.15,
+    g: 0.15,
+    b: 0.15,
+    a: 0.6,
+};
+
+// Tab separator line
+const TAB_SEPARATOR_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 0.3,
+    g: 0.3,
+    b: 0.3,
+    a: 0.5,
 };
 
 // ── Hit test result ────────────────────────────────────────────────────────
@@ -442,4 +489,503 @@ pub fn hit_test_collapsed(x: f32, y: f32) -> CollapsedAction {
 
 fn point_in_rect(x: f32, y: f32, rect: &D2D_RECT_F) -> bool {
     x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+}
+
+// ── Scroll state ──────────────────────────────────────────────────────────────
+
+pub struct ScrollState {
+    pub offset: f32,
+    pub max_offset: f32,
+}
+
+impl ScrollState {
+    pub fn new() -> Self {
+        Self {
+            offset: 0.0,
+            max_offset: 0.0,
+        }
+    }
+
+    /// Scroll by delta (positive = scroll down). Clamps to [0, max_offset].
+    pub fn scroll_by(&mut self, delta: f32) {
+        self.offset = (self.offset + delta).clamp(0.0, self.max_offset);
+    }
+
+    /// Recompute max_offset given total content height and visible area height.
+    pub fn update_max(&mut self, total_content: f32, visible_area: f32) {
+        self.max_offset = (total_content - visible_area).max(0.0);
+        // Clamp current offset if content shrank
+        self.offset = self.offset.clamp(0.0, self.max_offset);
+    }
+}
+
+// ── Expanded panel hit test result ─────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ExpandedAction {
+    SelectTab(Tab),
+    DeleteEntry(usize), // entry ID
+    Send,
+    Collapse,
+    DragHandle,
+}
+
+// ── Expanded panel layout helpers ──────────────────────────────────────────────
+
+/// Create a DirectWrite text format with left alignment.
+///
+/// # Safety
+/// Calls DirectWrite COM methods.
+unsafe fn create_left_text_format(
+    dwrite: &IDWriteFactory,
+    size: f32,
+    bold: bool,
+) -> windows::core::Result<IDWriteTextFormat> {
+    let weight = if bold {
+        DWRITE_FONT_WEIGHT_BOLD
+    } else {
+        DWRITE_FONT_WEIGHT_NORMAL
+    };
+    let format = dwrite.CreateTextFormat(
+        windows::core::w!("Segoe UI"),
+        None,
+        weight,
+        DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL,
+        size,
+        windows::core::w!("en-US"),
+    )?;
+    format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+    format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+    Ok(format)
+}
+
+/// Create a DirectWrite text format with left alignment and top paragraph alignment,
+/// with word wrapping enabled.
+///
+/// # Safety
+/// Calls DirectWrite COM methods.
+unsafe fn create_wrap_text_format(
+    dwrite: &IDWriteFactory,
+    size: f32,
+) -> windows::core::Result<IDWriteTextFormat> {
+    let format = dwrite.CreateTextFormat(
+        windows::core::w!("Segoe UI"),
+        None,
+        DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL,
+        size,
+        windows::core::w!("en-US"),
+    )?;
+    format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+    format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+    format.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+    Ok(format)
+}
+
+/// Draw the expanded panel UI.
+///
+/// # Safety
+/// Calls D2D and DirectWrite COM methods on the render target.
+pub unsafe fn draw_expanded(
+    rt: &ID2D1DCRenderTarget,
+    dwrite: &IDWriteFactory,
+    state: &AppState,
+    scroll_offset: f32,
+) {
+    let panel_w = PANEL_WIDTH as f32;
+    let panel_h = PANEL_HEIGHT as f32;
+
+    // ── Brushes ─────────────────────────────────────────────────────────────────────
+
+    let bg_brush = rt.CreateSolidColorBrush(&BG_COLOR, None).expect("bg brush");
+    let text_brush = rt.CreateSolidColorBrush(&TEXT_COLOR, None).expect("text brush");
+    let accent_brush = rt.CreateSolidColorBrush(&ACCENT_COLOR, None).expect("accent brush");
+    let dim_brush = rt.CreateSolidColorBrush(&DIM_TEXT_COLOR, None).expect("dim brush");
+    let disabled_brush = rt.CreateSolidColorBrush(&DISABLED_COLOR, None).expect("disabled brush");
+    let entry_bg_brush = rt.CreateSolidColorBrush(&ENTRY_BG_COLOR, None).expect("entry bg brush");
+    let separator_brush = rt.CreateSolidColorBrush(&TAB_SEPARATOR_COLOR, None).expect("separator brush");
+
+    // ── Text formats ────────────────────────────────────────────────────────────────
+
+    let tab_fmt = create_text_format(dwrite, 13.0, false).expect("tab format");
+    let tab_bold_fmt = create_text_format(dwrite, 13.0, true).expect("tab bold format");
+    let entry_fmt = create_left_text_format(dwrite, 12.0, false).expect("entry format");
+    let button_fmt = create_text_format(dwrite, 14.0, false).expect("button format");
+    let send_fmt = create_text_format(dwrite, 13.0, true).expect("send format");
+    let placeholder_fmt = create_text_format(dwrite, 13.0, false).expect("placeholder format");
+    let response_fmt = create_wrap_text_format(dwrite, 12.0).expect("response format");
+
+    let active_tab = match state.dock_state {
+        DockState::Expanded { active_tab } => active_tab,
+        _ => Tab::Buffer,
+    };
+
+    // ── Background ─────────────────────────────────────────────────────────────────
+
+    let bg_rounded = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: panel_w,
+            bottom: panel_h,
+        },
+        radiusX: PILL_CORNER_RADIUS,
+        radiusY: PILL_CORNER_RADIUS,
+    };
+    rt.FillRoundedRectangle(&bg_rounded, &bg_brush);
+
+    // ── Tab bar ────────────────────────────────────────────────────────────────────
+
+    // Buffer tab
+    let buffer_tab_rect = D2D_RECT_F {
+        left: ENTRY_PADDING,
+        top: 0.0,
+        right: ENTRY_PADDING + TAB_WIDTH,
+        bottom: TAB_BAR_HEIGHT,
+    };
+    let buffer_tab_brush = if active_tab == Tab::Buffer { &text_brush } else { &dim_brush };
+    let buffer_tab_format = if active_tab == Tab::Buffer { &tab_bold_fmt } else { &tab_fmt };
+    let buffer_text: Vec<u16> = "Buffer".encode_utf16().collect();
+    rt.DrawText(
+        &buffer_text,
+        buffer_tab_format,
+        &buffer_tab_rect,
+        buffer_tab_brush,
+        D2D1_DRAW_TEXT_OPTIONS_NONE,
+        DWRITE_MEASURING_MODE_NATURAL,
+    );
+
+    // Active underline for Buffer tab
+    if active_tab == Tab::Buffer {
+        let underline_rect = D2D_RECT_F {
+            left: ENTRY_PADDING,
+            top: TAB_BAR_HEIGHT - TAB_UNDERLINE_HEIGHT,
+            right: ENTRY_PADDING + TAB_WIDTH,
+            bottom: TAB_BAR_HEIGHT,
+        };
+        rt.FillRectangle(&underline_rect, &accent_brush);
+    }
+
+    // Response tab
+    let response_tab_rect = D2D_RECT_F {
+        left: ENTRY_PADDING + TAB_WIDTH + ELEMENT_GAP,
+        top: 0.0,
+        right: ENTRY_PADDING + TAB_WIDTH * 2.0 + ELEMENT_GAP,
+        bottom: TAB_BAR_HEIGHT,
+    };
+    let response_tab_brush = if active_tab == Tab::Response { &text_brush } else { &dim_brush };
+    let response_tab_format = if active_tab == Tab::Response { &tab_bold_fmt } else { &tab_fmt };
+    let response_text: Vec<u16> = "Response".encode_utf16().collect();
+    rt.DrawText(
+        &response_text,
+        response_tab_format,
+        &response_tab_rect,
+        response_tab_brush,
+        D2D1_DRAW_TEXT_OPTIONS_NONE,
+        DWRITE_MEASURING_MODE_NATURAL,
+    );
+
+    // Active underline for Response tab
+    if active_tab == Tab::Response {
+        let underline_rect = D2D_RECT_F {
+            left: ENTRY_PADDING + TAB_WIDTH + ELEMENT_GAP,
+            top: TAB_BAR_HEIGHT - TAB_UNDERLINE_HEIGHT,
+            right: ENTRY_PADDING + TAB_WIDTH * 2.0 + ELEMENT_GAP,
+            bottom: TAB_BAR_HEIGHT,
+        };
+        rt.FillRectangle(&underline_rect, &accent_brush);
+    }
+
+    // Collapse button [◀] at top-right
+    let collapse_rect = D2D_RECT_F {
+        left: panel_w - ENTRY_PADDING - COLLAPSE_BUTTON_SIZE,
+        top: (TAB_BAR_HEIGHT - COLLAPSE_BUTTON_SIZE) / 2.0,
+        right: panel_w - ENTRY_PADDING,
+        bottom: (TAB_BAR_HEIGHT + COLLAPSE_BUTTON_SIZE) / 2.0,
+    };
+    let collapse_text: Vec<u16> = "\u{25C0}".encode_utf16().collect(); // ◀
+    rt.DrawText(
+        &collapse_text,
+        &button_fmt,
+        &collapse_rect,
+        &accent_brush,
+        D2D1_DRAW_TEXT_OPTIONS_NONE,
+        DWRITE_MEASURING_MODE_NATURAL,
+    );
+
+    // Tab separator line
+    rt.DrawLine(
+        windows_numerics::Vector2 { X: 0.0, Y: TAB_BAR_HEIGHT },
+        windows_numerics::Vector2 { X: panel_w, Y: TAB_BAR_HEIGHT },
+        &separator_brush,
+        1.0,
+        None,
+    );
+
+    // ── Content area ──────────────────────────────────────────────────────────────
+
+    let content_top = TAB_BAR_HEIGHT;
+    let content_bottom = panel_h - SEND_BUTTON_HEIGHT - SEND_BUTTON_MARGIN * 2.0;
+    let content_height = content_bottom - content_top;
+
+    // Clip to content area using axis-aligned clip
+    rt.PushAxisAlignedClip(
+        &D2D_RECT_F {
+            left: 0.0,
+            top: content_top,
+            right: panel_w,
+            bottom: content_bottom,
+        },
+        windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    );
+
+    match active_tab {
+        Tab::Buffer => {
+            let entries = state.buffer.entries();
+            if entries.is_empty() {
+                // Empty state placeholder
+                let empty_text: Vec<u16> = "Drag text here to start".encode_utf16().collect();
+                let empty_rect = D2D_RECT_F {
+                    left: ENTRY_PADDING,
+                    top: content_top + content_height / 2.0 - 20.0,
+                    right: panel_w - ENTRY_PADDING,
+                    bottom: content_top + content_height / 2.0 + 20.0,
+                };
+                rt.DrawText(
+                    &empty_text,
+                    &placeholder_fmt,
+                    &empty_rect,
+                    &dim_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            } else {
+                // Draw entries
+                let entry_gap = 4.0_f32;
+                for (i, entry) in entries.iter().enumerate() {
+                    let entry_y = content_top + ENTRY_PADDING + (i as f32) * (ENTRY_HEIGHT + entry_gap) - scroll_offset;
+
+                    // Skip entries that are above the visible area
+                    if entry_y + ENTRY_HEIGHT < content_top {
+                        continue;
+                    }
+                    // Stop drawing entries below the visible area
+                    if entry_y > content_bottom {
+                        break;
+                    }
+
+                    // Entry card background
+                    let entry_rect = D2D_RECT_F {
+                        left: ENTRY_PADDING,
+                        top: entry_y,
+                        right: panel_w - ENTRY_PADDING,
+                        bottom: entry_y + ENTRY_HEIGHT,
+                    };
+                    let entry_rounded = D2D1_ROUNDED_RECT {
+                        rect: entry_rect,
+                        radiusX: 6.0,
+                        radiusY: 6.0,
+                    };
+                    rt.FillRoundedRectangle(&entry_rounded, &entry_bg_brush);
+
+                    // Entry text (truncated with ellipsis if needed)
+                    let text_preview: String = if entry.text.len() > 60 {
+                        format!("{}...", &entry.text[..57])
+                    } else {
+                        entry.text.clone()
+                    };
+                    // Replace newlines with spaces for single-line preview
+                    let text_preview = text_preview.replace('\n', " ");
+                    let text_u16: Vec<u16> = text_preview.encode_utf16().collect();
+                    let text_rect = D2D_RECT_F {
+                        left: ENTRY_PADDING * 2.0,
+                        top: entry_y,
+                        right: panel_w - ENTRY_PADDING * 2.0 - BUTTON_SIZE,
+                        bottom: entry_y + ENTRY_HEIGHT,
+                    };
+                    rt.DrawText(
+                        &text_u16,
+                        &entry_fmt,
+                        &text_rect,
+                        &text_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+
+                    // Delete button [×] at right side
+                    let delete_rect = D2D_RECT_F {
+                        left: panel_w - ENTRY_PADDING - BUTTON_SIZE,
+                        top: entry_y + (ENTRY_HEIGHT - BUTTON_SIZE) / 2.0,
+                        right: panel_w - ENTRY_PADDING,
+                        bottom: entry_y + (ENTRY_HEIGHT + BUTTON_SIZE) / 2.0,
+                    };
+                    let delete_text: Vec<u16> = "\u{00D7}".encode_utf16().collect();
+                    rt.DrawText(
+                        &delete_text,
+                        &button_fmt,
+                        &delete_rect,
+                        &dim_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                }
+            }
+        }
+        Tab::Response => {
+            // Response content
+            let response_text_str = state.last_response.as_deref().unwrap_or("No response yet");
+            let response_brush = if state.last_response.is_some() {
+                &text_brush
+            } else {
+                &dim_brush
+            };
+            let response_u16: Vec<u16> = response_text_str.encode_utf16().collect();
+            let response_rect = D2D_RECT_F {
+                left: ENTRY_PADDING,
+                top: content_top + ENTRY_PADDING - scroll_offset,
+                right: panel_w - ENTRY_PADDING,
+                bottom: content_top + content_height + 1000.0 - scroll_offset, // large enough for wrapping
+            };
+            rt.DrawText(
+                &response_u16,
+                &response_fmt,
+                &response_rect,
+                response_brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+    }
+
+    // Pop content clip
+    rt.PopAxisAlignedClip();
+
+    // ── Send button (Buffer tab only) ─────────────────────────────────────────────
+
+    if active_tab == Tab::Buffer {
+        let send_top = panel_h - SEND_BUTTON_MARGIN - SEND_BUTTON_HEIGHT;
+        let send_rect = D2D_RECT_F {
+            left: SEND_BUTTON_MARGIN,
+            top: send_top,
+            right: panel_w - SEND_BUTTON_MARGIN,
+            bottom: send_top + SEND_BUTTON_HEIGHT,
+        };
+        let send_rounded = D2D1_ROUNDED_RECT {
+            rect: send_rect,
+            radiusX: 8.0,
+            radiusY: 8.0,
+        };
+
+        let can_send = !state.buffer.is_empty() && state.send_state == SendState::Idle;
+        let send_bg_brush = if can_send { &accent_brush } else { &disabled_brush };
+        rt.FillRoundedRectangle(&send_rounded, send_bg_brush);
+
+        let send_label = if state.send_state == SendState::Sending {
+            "Sending..."
+        } else {
+            "Send to API"
+        };
+        let send_text_u16: Vec<u16> = send_label.encode_utf16().collect();
+        let white_brush = rt
+            .CreateSolidColorBrush(
+                &D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: if can_send { 1.0 } else { 0.4 },
+                },
+                None,
+            )
+            .expect("white brush");
+        rt.DrawText(
+            &send_text_u16,
+            &send_fmt,
+            &send_rect,
+            &white_brush,
+            D2D1_DRAW_TEXT_OPTIONS_NONE,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    }
+}
+
+/// Hit test for the expanded panel. Returns the action for the click position.
+pub fn hit_test_expanded(x: f32, y: f32, state: &AppState, scroll_offset: f32) -> ExpandedAction {
+    let panel_w = PANEL_WIDTH as f32;
+    let panel_h = PANEL_HEIGHT as f32;
+
+    // Collapse button
+    let collapse_rect = D2D_RECT_F {
+        left: panel_w - ENTRY_PADDING - COLLAPSE_BUTTON_SIZE,
+        top: (TAB_BAR_HEIGHT - COLLAPSE_BUTTON_SIZE) / 2.0,
+        right: panel_w - ENTRY_PADDING,
+        bottom: (TAB_BAR_HEIGHT + COLLAPSE_BUTTON_SIZE) / 2.0,
+    };
+    if point_in_rect(x, y, &collapse_rect) {
+        return ExpandedAction::Collapse;
+    }
+
+    // Buffer tab
+    let buffer_tab_rect = D2D_RECT_F {
+        left: ENTRY_PADDING,
+        top: 0.0,
+        right: ENTRY_PADDING + TAB_WIDTH,
+        bottom: TAB_BAR_HEIGHT,
+    };
+    if point_in_rect(x, y, &buffer_tab_rect) {
+        return ExpandedAction::SelectTab(Tab::Buffer);
+    }
+
+    // Response tab
+    let response_tab_rect = D2D_RECT_F {
+        left: ENTRY_PADDING + TAB_WIDTH + ELEMENT_GAP,
+        top: 0.0,
+        right: ENTRY_PADDING + TAB_WIDTH * 2.0 + ELEMENT_GAP,
+        bottom: TAB_BAR_HEIGHT,
+    };
+    if point_in_rect(x, y, &response_tab_rect) {
+        return ExpandedAction::SelectTab(Tab::Response);
+    }
+
+    let active_tab = match state.dock_state {
+        DockState::Expanded { active_tab } => active_tab,
+        _ => Tab::Buffer,
+    };
+
+    // Send button (Buffer tab only)
+    if active_tab == Tab::Buffer {
+        let send_top = panel_h - SEND_BUTTON_MARGIN - SEND_BUTTON_HEIGHT;
+        let send_rect = D2D_RECT_F {
+            left: SEND_BUTTON_MARGIN,
+            top: send_top,
+            right: panel_w - SEND_BUTTON_MARGIN,
+            bottom: send_top + SEND_BUTTON_HEIGHT,
+        };
+        if point_in_rect(x, y, &send_rect) {
+            return ExpandedAction::Send;
+        }
+    }
+
+    // Entry delete buttons (Buffer tab only)
+    if active_tab == Tab::Buffer {
+        let content_top = TAB_BAR_HEIGHT;
+        let entry_gap = 4.0_f32;
+        let entries = state.buffer.entries();
+        for (i, entry) in entries.iter().enumerate() {
+            let entry_y = content_top + ENTRY_PADDING + (i as f32) * (ENTRY_HEIGHT + entry_gap) - scroll_offset;
+            let delete_rect = D2D_RECT_F {
+                left: panel_w - ENTRY_PADDING - BUTTON_SIZE,
+                top: entry_y + (ENTRY_HEIGHT - BUTTON_SIZE) / 2.0,
+                right: panel_w - ENTRY_PADDING,
+                bottom: entry_y + (ENTRY_HEIGHT + BUTTON_SIZE) / 2.0,
+            };
+            if point_in_rect(x, y, &delete_rect) {
+                return ExpandedAction::DeleteEntry(entry.id);
+            }
+        }
+    }
+
+    // Default: drag handle
+    ExpandedAction::DragHandle
 }

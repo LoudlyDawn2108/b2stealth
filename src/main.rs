@@ -12,11 +12,13 @@ mod window;
 
 use std::sync::{Arc, Mutex};
 
+use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, TranslateMessage, MSG,
+    DispatchMessageW, GetMessageW, ShowWindow, TranslateMessage, MSG, SW_HIDE,
+    SW_SHOWNOACTIVATE,
 };
 
 fn main() {
@@ -69,13 +71,31 @@ fn main() {
         target.FillRoundedRectangle(&rounded_rect, &brush);
     })
     .expect("Failed to render validation draw");
+    // Create system tray icon
+    let _tray = tray::TrayManager::new().expect("Failed to create tray icon");
 
     // Message loop
+    let mut dock_visible = true;
     unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+
+            // Check for tray icon events after dispatching messages
+            if let Ok(TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            }) = TrayIconEvent::receiver().try_recv()
+            {
+                dock_visible = !dock_visible;
+                if dock_visible {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                } else {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            }
         }
 
         OleUninitialize();

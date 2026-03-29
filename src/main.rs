@@ -1,16 +1,21 @@
 #![windows_subsystem = "windows"]
 #![allow(dead_code)]
 
-mod window;
-mod graphics;
-mod drop_target;
-mod tray;
-mod app;
-mod ui;
-mod buffer;
 mod api;
+mod app;
+mod buffer;
+mod drop_target;
+mod graphics;
+mod tray;
+mod ui;
+mod window;
 
-use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetMessageW, TranslateMessage, MSG,
+};
 
 fn main() {
     // OleInitialize must be called FIRST — it initializes COM in STA mode
@@ -21,5 +26,49 @@ fn main() {
         OleInitialize(None).expect("Failed to initialize OLE");
     }
 
-    eprintln!("B2Stealth starting");
+    // Create the transparent layered window
+    let hwnd = window::create_window().expect("Failed to create window");
+
+    // Initialize D2D graphics pipeline
+    let mut gfx = graphics::Graphics::new(300, 50).expect("Failed to initialize graphics");
+
+    // Validation draw: semi-transparent dark rounded rectangle
+    gfx.render(hwnd, |target| unsafe {
+        let brush = target
+            .CreateSolidColorBrush(
+                &D2D1_COLOR_F {
+                    r: 0.12,
+                    g: 0.12,
+                    b: 0.12,
+                    a: 0.7,
+                },
+                None,
+            )
+            .expect("Failed to create brush");
+
+        let rounded_rect = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: 300.0,
+                bottom: 50.0,
+            },
+            radiusX: 12.0,
+            radiusY: 12.0,
+        };
+
+        target.FillRoundedRectangle(&rounded_rect, &brush);
+    })
+    .expect("Failed to render validation draw");
+
+    // Message loop
+    unsafe {
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        OleUninitialize();
+    }
 }

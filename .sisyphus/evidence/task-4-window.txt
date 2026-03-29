@@ -1,0 +1,25 @@
+BUILD: SUCCESS
+CLIPPY: CLEAN
+
+running 17 tests
+test api::tests::test_api_error_display ... ok
+test api::tests::test_api_response_clone ... ok
+test api::tests::test_mock_send_empty ... ok
+test buffer::tests::test_add_multiple ... ok
+test buffer::tests::test_clear ... ok
+test buffer::tests::test_clear_empty ... ok
+test buffer::tests::test_entries_order ... ok
+test api::tests::test_mock_send_multiple ... ok
+test api::tests::test_mock_send_single ... ok
+test buffer::tests::test_add_single ... ok
+test buffer::tests::test_get_existing ... ok
+test buffer::tests::test_get_nonexistent ... ok
+test buffer::tests::test_id_uniqueness ... ok
+test buffer::tests::test_new_is_empty ... ok
+test buffer::tests::test_remove_nonexistent ... ok
+test buffer::tests::test_remove_existing ... ok
+test buffer::tests::test_remove_twice ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+TESTS: ALL PASS

@@ -1,0 +1,23 @@
+
+running 17 tests
+test app::tests::test_add_text ... ok
+test app::tests::test_collapse_when_expanded ... ok
+test app::tests::test_clear_buffer ... ok
+test app::tests::test_initial_state ... ok
+test app::tests::test_collapse_when_already_collapsed ... ok
+test app::tests::test_remove_entry ... ok
+test app::tests::test_complete_send_success ... ok
+test app::tests::test_complete_send_error ... ok
+test app::tests::test_set_tab_when_collapsed ... ok
+test app::tests::test_start_send_empty_buffer ... ok
+test app::tests::test_start_send_while_sending ... ok
+test app::tests::test_set_tab_when_expanded ... ok
+test app::tests::test_start_send_with_entries ... ok
+test app::tests::test_toggle_expand_from_collapsed ... ok
+test app::tests::test_toggle_expand_from_expanded ... ok
+test app::tests::test_window_size_collapsed ... ok
+test app::tests::test_window_size_expanded ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+TESTS: ALL 17 PASS

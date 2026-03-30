@@ -297,7 +297,7 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                     DockState::Expanded { .. } => {
                         let state = wnd.state.lock().expect("lock for expanded hit");
                         let action =
-                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset, wnd.expanded_w as f32, wnd.expanded_h as f32);
+                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset, wnd.expanded_w as f32, wnd.expanded_h as f32, &wnd.graphics.dwrite_factory);
                         drop(state);
                         if action == ui::ExpandedAction::DragHandle {
                             let _ = ReleaseCapture();
@@ -372,7 +372,7 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                     DockState::Expanded { .. } => {
                         let state = wnd.state.lock().expect("lock for expanded hit");
                         let action =
-                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset, wnd.expanded_w as f32, wnd.expanded_h as f32);
+                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset, wnd.expanded_w as f32, wnd.expanded_h as f32, &wnd.graphics.dwrite_factory);
                         drop(state);
                         match action {
                             ui::ExpandedAction::Collapse => {
@@ -473,14 +473,17 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                     // Update max scroll based on content
                     {
                         let state = wnd.state.lock().expect("lock for scroll update");
-                        let entry_gap = 4.0_f32;
                         let content_top = ui::TAB_BAR_HEIGHT;
                         let panel_h = wnd.expanded_h as f32;
+                        let panel_w = wnd.expanded_w as f32;
                         let content_bottom =
                             panel_h - ui::SEND_BUTTON_HEIGHT - ui::SEND_BUTTON_MARGIN * 2.0;
                         let visible = content_bottom - content_top;
-                        let total = ui::ENTRY_PADDING
-                            + (state.buffer.len() as f32) * (ui::ENTRY_HEIGHT + entry_gap);
+                        let total = ui::compute_buffer_content_height(
+                            &wnd.graphics.dwrite_factory,
+                            state.buffer.entries(),
+                            panel_w,
+                        );
                         wnd.scroll_state.update_max(total, visible);
                     }
                     render_current_state(hwnd, wnd);

@@ -11,7 +11,8 @@ use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
 
 // ── Layout constants (collapsed pill: 300×50) ──────────────────────────────
@@ -77,7 +78,8 @@ pub const RESIZE_BORDER: f32 = 6.0;
 pub const TAB_BAR_HEIGHT: f32 = 40.0;
 pub const TAB_WIDTH: f32 = 100.0;
 pub const TAB_UNDERLINE_HEIGHT: f32 = 3.0;
-pub const ENTRY_HEIGHT: f32 = 48.0;
+pub const MIN_ENTRY_HEIGHT: f32 = 36.0;
+pub const ENTRY_VPAD: f32 = 10.0;
 pub const ENTRY_PADDING: f32 = 12.0;
 pub const SEND_BUTTON_HEIGHT: f32 = 44.0;
 pub const SEND_BUTTON_MARGIN: f32 = 12.0;
@@ -620,6 +622,52 @@ unsafe fn create_wrap_text_format(
     Ok(format)
 }
 
+/// Measure the height a wrapped text entry needs at the given width.
+///
+/// # Safety
+/// Calls DirectWrite COM methods.
+unsafe fn measure_entry_height(
+    dwrite: &IDWriteFactory,
+    text: &str,
+    available_width: f32,
+    font_size: f32,
+) -> f32 {
+    let text_u16: Vec<u16> = text.encode_utf16().collect();
+    let fmt = match create_wrap_text_format(dwrite, font_size) {
+        Ok(f) => f,
+        Err(_) => return MIN_ENTRY_HEIGHT,
+    };
+    let layout = match dwrite.CreateTextLayout(&text_u16, &fmt, available_width, 100000.0) {
+        Ok(l) => l,
+        Err(_) => return MIN_ENTRY_HEIGHT,
+    };
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    if layout.GetMetrics(&mut metrics).is_err() {
+        return MIN_ENTRY_HEIGHT;
+    }
+    let text_h = metrics.height;
+    (text_h + ENTRY_VPAD * 2.0).max(MIN_ENTRY_HEIGHT)
+}
+
+/// Compute total content height for all buffer entries (for scroll calculation).
+///
+/// # Safety
+/// Calls DirectWrite COM methods.
+pub unsafe fn compute_buffer_content_height(
+    dwrite: &IDWriteFactory,
+    entries: &[crate::buffer::BufferEntry],
+    panel_w: f32,
+) -> f32 {
+    let entry_gap = 4.0_f32;
+    let text_width = panel_w - ENTRY_PADDING * 4.0 - BUTTON_SIZE;
+    let mut total = ENTRY_PADDING;
+    for entry in entries {
+        let h = measure_entry_height(dwrite, &entry.text, text_width, 12.0);
+        total += h + entry_gap;
+    }
+    total
+}
+
 /// Compute the toggle button rect for the expanded panel.
 /// Positioned in the tab bar, at the right side (same offset from right edge as collapsed pill).
 fn expanded_toggle_rect(panel_w: f32) -> D2D_RECT_F {
@@ -710,7 +758,7 @@ pub unsafe fn draw_expanded(
 
     let tab_fmt = create_text_format(dwrite, 13.0, false).expect("tab format");
     let tab_bold_fmt = create_text_format(dwrite, 13.0, true).expect("tab bold format");
-    let entry_fmt = create_left_text_format(dwrite, 12.0, false).expect("entry format");
+    let entry_fmt = create_wrap_text_format(dwrite, 12.0).expect("entry format");
     let send_fmt = create_text_format(dwrite, 13.0, true).expect("send format");
     let placeholder_fmt = create_text_format(dwrite, 13.0, false).expect("placeholder format");
     let response_fmt = create_wrap_text_format(dwrite, 12.0).expect("response format");
@@ -882,28 +930,29 @@ pub unsafe fn draw_expanded(
                     DWRITE_MEASURING_MODE_NATURAL,
                 );
             } else {
-                // Draw entries
                 let entry_gap = 4.0_f32;
-                for (i, entry) in entries.iter().enumerate() {
-                    let entry_y =
-                        content_top + ENTRY_PADDING + (i as f32) * (ENTRY_HEIGHT + entry_gap)
-                            - scroll_offset;
+                let text_width = panel_w - ENTRY_PADDING * 4.0 - BUTTON_SIZE;
+                let mut cur_y = content_top + ENTRY_PADDING - scroll_offset;
 
-                    // Skip entries that are above the visible area
-                    if entry_y + ENTRY_HEIGHT < content_top {
+                for entry in entries.iter() {
+                    let entry_h = measure_entry_height(dwrite, &entry.text, text_width, 12.0);
+
+                    // Skip entries above visible area
+                    if cur_y + entry_h < content_top {
+                        cur_y += entry_h + entry_gap;
                         continue;
                     }
-                    // Stop drawing entries below the visible area
-                    if entry_y > content_bottom {
+                    // Stop drawing below visible area
+                    if cur_y > content_bottom {
                         break;
                     }
 
                     // Entry card background
                     let entry_rect = D2D_RECT_F {
                         left: ENTRY_PADDING,
-                        top: entry_y,
+                        top: cur_y,
                         right: panel_w - ENTRY_PADDING,
-                        bottom: entry_y + ENTRY_HEIGHT,
+                        bottom: cur_y + entry_h,
                     };
                     let entry_rounded = D2D1_ROUNDED_RECT {
                         rect: entry_rect,
@@ -912,25 +961,13 @@ pub unsafe fn draw_expanded(
                     };
                     rt.FillRoundedRectangle(&entry_rounded, &entry_bg_brush);
 
-                    // Entry text (truncated with ellipsis if needed)
-                    let text_preview: String = if entry.text.len() > 60 {
-                        // Find a safe char boundary near byte 57
-                        let mut end = 57.min(entry.text.len());
-                        while end > 0 && !entry.text.is_char_boundary(end) {
-                            end -= 1;
-                        }
-                        format!("{}...", &entry.text[..end])
-                    } else {
-                        entry.text.clone()
-                    };
-                    // Replace newlines with spaces for single-line preview
-                    let text_preview = text_preview.replace('\n', " ");
-                    let text_u16: Vec<u16> = text_preview.encode_utf16().collect();
+                    // Full wrapped entry text
+                    let text_u16: Vec<u16> = entry.text.encode_utf16().collect();
                     let text_rect = D2D_RECT_F {
                         left: ENTRY_PADDING * 2.0,
-                        top: entry_y,
+                        top: cur_y + ENTRY_VPAD,
                         right: panel_w - ENTRY_PADDING * 2.0 - BUTTON_SIZE,
-                        bottom: entry_y + ENTRY_HEIGHT,
+                        bottom: cur_y + entry_h - ENTRY_VPAD,
                     };
                     rt.DrawText(
                         &text_u16,
@@ -941,12 +978,12 @@ pub unsafe fn draw_expanded(
                         DWRITE_MEASURING_MODE_NATURAL,
                     );
 
-                    // Delete button [×] at right side
+                    // Delete button [×] at right side, vertically centered
                     let delete_rect = D2D_RECT_F {
                         left: panel_w - ENTRY_PADDING - BUTTON_SIZE,
-                        top: entry_y + (ENTRY_HEIGHT - BUTTON_SIZE) / 2.0,
+                        top: cur_y + (entry_h - BUTTON_SIZE) / 2.0,
                         right: panel_w - ENTRY_PADDING,
-                        bottom: entry_y + (ENTRY_HEIGHT + BUTTON_SIZE) / 2.0,
+                        bottom: cur_y + (entry_h + BUTTON_SIZE) / 2.0,
                     };
                     let delete_text: Vec<u16> = "\u{00D7}".encode_utf16().collect();
                     rt.DrawText(
@@ -957,6 +994,8 @@ pub unsafe fn draw_expanded(
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                         DWRITE_MEASURING_MODE_NATURAL,
                     );
+
+                    cur_y += entry_h + entry_gap;
                 }
             }
         }
@@ -1041,8 +1080,9 @@ pub unsafe fn draw_expanded(
     }
 }
 
-/// Hit test for the expanded panel. Returns the action for the click position.
-pub fn hit_test_expanded(x: f32, y: f32, state: &AppState, scroll_offset: f32, panel_w: f32, panel_h: f32) -> ExpandedAction {
+/// # Safety
+/// Calls DirectWrite COM methods for text measurement.
+pub unsafe fn hit_test_expanded(x: f32, y: f32, state: &AppState, scroll_offset: f32, panel_w: f32, panel_h: f32, dwrite: &IDWriteFactory) -> ExpandedAction {
 
     // Toggle button is always active
     let toggle_rect = expanded_toggle_rect(panel_w);
@@ -1107,23 +1147,24 @@ pub fn hit_test_expanded(x: f32, y: f32, state: &AppState, scroll_offset: f32, p
         }
     }
 
-    // Entry delete buttons (Buffer tab only)
     if active_tab == Tab::Buffer {
         let content_top = TAB_BAR_HEIGHT;
         let entry_gap = 4.0_f32;
+        let text_width = panel_w - ENTRY_PADDING * 4.0 - BUTTON_SIZE;
         let entries = state.buffer.entries();
-        for (i, entry) in entries.iter().enumerate() {
-            let entry_y = content_top + ENTRY_PADDING + (i as f32) * (ENTRY_HEIGHT + entry_gap)
-                - scroll_offset;
+        let mut cur_y = content_top + ENTRY_PADDING - scroll_offset;
+        for entry in entries.iter() {
+            let entry_h = measure_entry_height(dwrite, &entry.text, text_width, 12.0);
             let delete_rect = D2D_RECT_F {
                 left: panel_w - ENTRY_PADDING - BUTTON_SIZE,
-                top: entry_y + (ENTRY_HEIGHT - BUTTON_SIZE) / 2.0,
+                top: cur_y + (entry_h - BUTTON_SIZE) / 2.0,
                 right: panel_w - ENTRY_PADDING,
-                bottom: entry_y + (ENTRY_HEIGHT + BUTTON_SIZE) / 2.0,
+                bottom: cur_y + (entry_h + BUTTON_SIZE) / 2.0,
             };
             if point_in_rect(x, y, &delete_rect) {
                 return ExpandedAction::DeleteEntry(entry.id);
             }
+            cur_y += entry_h + entry_gap;
         }
     }
 

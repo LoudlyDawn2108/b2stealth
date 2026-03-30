@@ -1,6 +1,7 @@
 // API client trait and implementations
 
 use std::fmt;
+use serde::Deserialize;
 
 #[derive(Debug, Clone)]
 pub struct ApiResponse {
@@ -41,6 +42,35 @@ impl ApiClient for MockApiClient {
         }
         let text = entries.join("\n---\n");
         Ok(ApiResponse { text })
+    }
+}
+
+const API_BASE: &str = "https://loudlydawn.dev";
+
+#[derive(Deserialize)]
+struct ChatResponse {
+    text: String,
+}
+
+pub struct HttpApiClient;
+
+impl ApiClient for HttpApiClient {
+    fn send(&self, entries: &[String]) -> Result<ApiResponse, ApiError> {
+        if entries.is_empty() {
+            return Ok(ApiResponse {
+                text: String::new(),
+            });
+        }
+        let prompt = entries.join("\n----\n");
+        let url = format!("{API_BASE}/chat/message");
+        let resp = ureq::post(&url)
+            .set("Content-Type", "application/json")
+            .send_json(ureq::json!({ "prompt": prompt }))
+            .map_err(|e| ApiError::NetworkError(e.to_string()))?;
+        let chat: ChatResponse = resp
+            .into_json()
+            .map_err(|e| ApiError::ParseError(e.to_string()))?;
+        Ok(ApiResponse { text: chat.text })
     }
 }
 

@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CXSCREEN, SM_CYSCREEN, WM_GETMINMAXINFO, WM_NCCALCSIZE, WM_NCHITTEST, WM_SIZE,
 };
 
-use crate::api::{ApiClient, MockApiClient};
+use crate::api::{ApiClient, HttpApiClient};
 use crate::app::{AppState, DockState, Tab};
 use crate::graphics::Graphics;
 use crate::ui;
@@ -410,6 +410,7 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                                     if !state.start_send() {
                                         return LRESULT(0);
                                     }
+                                    state.hidden = true;
                                     state
                                         .buffer
                                         .entries()
@@ -417,10 +418,10 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                                         .map(|e| e.text.clone())
                                         .collect()
                                 };
-                                // Re-render to show "Sending..."
+                                // Re-render to hide UI before blocking call
                                 render_current_state(hwnd, wnd);
-                                // Synchronous mock call (V1 acceptable)
-                                let client = MockApiClient;
+                                // Synchronous API call (UI hidden during request)
+                                let client = HttpApiClient;
                                 let result = client.send(&entries);
                                 {
                                     let mut state =
@@ -429,6 +430,7 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                                         Ok(response) => state.complete_send(Ok(response.text)),
                                         Err(e) => state.complete_send(Err(e.to_string())),
                                     }
+                                    state.hidden = false;
                                     // Switch to Response tab after send
                                     state.set_tab(Tab::Response);
                                 }

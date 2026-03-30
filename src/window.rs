@@ -11,8 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
     SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL,
-    WM_NCLBUTTONDOWN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-    WS_THICKFRAME,
+    WM_MOUSEACTIVATE, WM_NCLBUTTONDOWN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetSystemMetrics, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTBOTTOM,
@@ -67,7 +67,7 @@ pub fn create_window() -> windows::core::Result<HWND> {
         let y = (screen_h - WINDOW_HEIGHT) / 2;
 
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST,
+            WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class_name,
             w!("B2Stealth"),
             WS_POPUP | WS_THICKFRAME,
@@ -175,6 +175,10 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         WM_ERASEBKGND => {
             // Prevent GDI background erase — we draw everything via D2D + ULW
             LRESULT(1)
+        }
+        WM_MOUSEACTIVATE => {
+            // Prevent window activation on mouse click — keep focus on underlying window
+            LRESULT(3) // MA_NOACTIVATE
         }
         WM_NCCALCSIZE => {
             // Zero out frame margins so client area = window area.

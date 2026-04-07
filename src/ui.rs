@@ -42,10 +42,10 @@ pub const TEXT_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
     a: 0.13,
 };
 pub const ACCENT_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.45,
-    g: 0.55,
-    b: 0.7,
-    a: 0.11,
+    r: 0.6,
+    g: 0.6,
+    b: 0.6,
+    a: 0.09,
 };
 pub const DROP_ZONE_BORDER: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.6,
@@ -62,10 +62,10 @@ pub const _BUTTON_HOVER_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
 
 // Drop zone border becomes slightly brighter when buffer has entries
 const DROP_ZONE_ACTIVE_BORDER: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.4,
-    g: 0.5,
-    b: 0.7,
-    a: 0.14,
+    r: 0.6,
+    g: 0.6,
+    b: 0.6,
+    a: 0.10,
 };
 
 // ── Layout constants (expanded panel: default 500×300, resizable) ──────────────────
@@ -290,8 +290,6 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
         .expect("text brush");
     let button_fmt = create_text_format(dwrite, 14.0, false).expect("button format");
 
-    // ── Toggle visibility button (•) — 32×32 with subtle border ────────────
-
     let toggle_border_brush = rt
         .CreateSolidColorBrush(
             &D2D1_COLOR_F { r: 0.6, g: 0.6, b: 0.6, a: 0.08 },
@@ -312,15 +310,6 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
     rt.DrawRoundedRectangle(&toggle_rounded, &toggle_border_brush, 1.0, None);
     rt.FillRoundedRectangle(&toggle_rounded, &toggle_fill_brush);
 
-    let toggle_text: Vec<u16> = "\u{2022}".encode_utf16().collect(); // • (bullet)
-    rt.DrawText(
-        &toggle_text,
-        &button_fmt,
-        &layout.toggle_rect,
-        &text_brush,
-        D2D1_DRAW_TEXT_OPTIONS_NONE,
-        DWRITE_MEASURING_MODE_NATURAL,
-    );
 
     // ── When hidden, skip all other elements ────────────────────────────────
     if state.hidden {
@@ -390,16 +379,6 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
 
     if has_entries {
         let count = state.buffer.len();
-        let ellipse = D2D1_ELLIPSE {
-            point: windows_numerics::Vector2 {
-                X: layout.badge_center_x,
-                Y: layout.badge_center_y,
-            },
-            radiusX: BADGE_RADIUS,
-            radiusY: BADGE_RADIUS,
-        };
-        rt.FillEllipse(&ellipse, &accent_brush);
-
         // Count text
         let count_str = count.to_string();
         let count_text: Vec<u16> = count_str.encode_utf16().collect();
@@ -459,10 +438,10 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
     let dim_brush = rt
         .CreateSolidColorBrush(
             &D2D1_COLOR_F {
-                r: 0.7,
-                g: 0.45,
-                b: 0.45,
-                a: 0.12,
+                r: 0.6,
+                g: 0.6,
+                b: 0.6,
+                a: 0.10,
             },
             None,
         )
@@ -720,15 +699,6 @@ pub unsafe fn draw_expanded(
     rt.DrawRoundedRectangle(&toggle_rounded, &toggle_border_brush, 1.0, None);
     rt.FillRoundedRectangle(&toggle_rounded, &toggle_fill_brush);
 
-    let toggle_text: Vec<u16> = "\u{2022}".encode_utf16().collect(); // • (bullet)
-    rt.DrawText(
-        &toggle_text,
-        &button_fmt,
-        &toggle_rect,
-        &text_brush,
-        D2D1_DRAW_TEXT_OPTIONS_NONE,
-        DWRITE_MEASURING_MODE_NATURAL,
-    );
 
     // ── When hidden, skip all other elements ────────────────────────────────
     if state.hidden {
@@ -744,20 +714,16 @@ pub unsafe fn draw_expanded(
     let dim_brush = rt
         .CreateSolidColorBrush(&DIM_TEXT_COLOR, None)
         .expect("dim brush");
-    let disabled_brush = rt
+    let _disabled_brush = rt
         .CreateSolidColorBrush(&DISABLED_COLOR, None)
         .expect("disabled brush");
     let entry_bg_brush = rt
         .CreateSolidColorBrush(&ENTRY_BG_COLOR, None)
         .expect("entry bg brush");
-    let separator_brush = rt
-        .CreateSolidColorBrush(&TAB_SEPARATOR_COLOR, None)
-        .expect("separator brush");
 
     // ── Text formats ────────────────────────────────────────────────────────
 
     let tab_fmt = create_text_format(dwrite, 13.0, false).expect("tab format");
-    let tab_bold_fmt = create_text_format(dwrite, 13.0, true).expect("tab bold format");
     let entry_fmt = create_wrap_text_format(dwrite, 12.0).expect("entry format");
     let send_fmt = create_text_format(dwrite, 13.0, true).expect("send format");
     let placeholder_fmt = create_text_format(dwrite, 13.0, false).expect("placeholder format");
@@ -796,11 +762,7 @@ pub unsafe fn draw_expanded(
     } else {
         &dim_brush
     };
-    let buffer_tab_format = if active_tab == Tab::Buffer {
-        &tab_bold_fmt
-    } else {
-        &tab_fmt
-    };
+    let buffer_tab_format = &tab_fmt;
     let buffer_text: Vec<u16> = "Buffer".encode_utf16().collect();
     rt.DrawText(
         &buffer_text,
@@ -812,15 +774,6 @@ pub unsafe fn draw_expanded(
     );
 
     // Active underline for Buffer tab
-    if active_tab == Tab::Buffer {
-        let underline_rect = D2D_RECT_F {
-            left: ENTRY_PADDING,
-            top: TAB_BAR_HEIGHT - TAB_UNDERLINE_HEIGHT,
-            right: ENTRY_PADDING + TAB_WIDTH,
-            bottom: TAB_BAR_HEIGHT,
-        };
-        rt.FillRectangle(&underline_rect, &accent_brush);
-    }
 
     // Response tab
     let response_tab_rect = D2D_RECT_F {
@@ -834,11 +787,7 @@ pub unsafe fn draw_expanded(
     } else {
         &dim_brush
     };
-    let response_tab_format = if active_tab == Tab::Response {
-        &tab_bold_fmt
-    } else {
-        &tab_fmt
-    };
+    let response_tab_format = &tab_fmt;
     let response_text: Vec<u16> = "Response".encode_utf16().collect();
     rt.DrawText(
         &response_text,
@@ -849,16 +798,6 @@ pub unsafe fn draw_expanded(
         DWRITE_MEASURING_MODE_NATURAL,
     );
 
-    // Active underline for Response tab
-    if active_tab == Tab::Response {
-        let underline_rect = D2D_RECT_F {
-            left: ENTRY_PADDING + TAB_WIDTH + ELEMENT_GAP,
-            top: TAB_BAR_HEIGHT - TAB_UNDERLINE_HEIGHT,
-            right: ENTRY_PADDING + TAB_WIDTH * 2.0 + ELEMENT_GAP,
-            bottom: TAB_BAR_HEIGHT,
-        };
-        rt.FillRectangle(&underline_rect, &accent_brush);
-    }
 
     // Collapse button [◀] — to the left of toggle button
     let collapse_rect = D2D_RECT_F {
@@ -877,20 +816,6 @@ pub unsafe fn draw_expanded(
         DWRITE_MEASURING_MODE_NATURAL,
     );
 
-    // Tab separator line
-    rt.DrawLine(
-        windows_numerics::Vector2 {
-            X: 0.0,
-            Y: TAB_BAR_HEIGHT,
-        },
-        windows_numerics::Vector2 {
-            X: panel_w,
-            Y: TAB_BAR_HEIGHT,
-        },
-        &separator_brush,
-        1.0,
-        None,
-    );
 
     // ── Content area ────────────────────────────────────────────────────────
 
@@ -1045,12 +970,20 @@ pub unsafe fn draw_expanded(
         };
 
         let can_send = !state.buffer.is_empty() && state.send_state == SendState::Idle;
-        let send_bg_brush = if can_send {
-            &accent_brush
-        } else {
-            &disabled_brush
-        };
-        rt.FillRoundedRectangle(&send_rounded, send_bg_brush);
+        let send_border_brush = rt
+            .CreateSolidColorBrush(
+                &D2D1_COLOR_F { r: 0.6, g: 0.6, b: 0.6, a: 0.08 },
+                None,
+            )
+            .expect("send border brush");
+        let send_fill_brush = rt
+            .CreateSolidColorBrush(
+                &D2D1_COLOR_F { r: 0.7, g: 0.7, b: 0.7, a: 0.01 },
+                None,
+            )
+            .expect("send fill brush");
+        rt.DrawRoundedRectangle(&send_rounded, &send_border_brush, 1.0, None);
+        rt.FillRoundedRectangle(&send_rounded, &send_fill_brush);
 
         let send_label = if state.send_state == SendState::Sending {
             "Sending..."

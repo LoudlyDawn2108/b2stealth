@@ -1,7 +1,7 @@
 // API client trait and implementations
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
-use serde::Deserialize;
 
 #[derive(Debug, Clone)]
 pub struct ApiResponse {
@@ -28,44 +28,60 @@ impl fmt::Display for ApiError {
 impl std::error::Error for ApiError {}
 
 pub trait ApiClient {
-    fn send(&self, entries: &[String]) -> Result<ApiResponse, ApiError>;
+    fn send(&self, prompt: &str, images_base64: &[String]) -> Result<ApiResponse, ApiError>;
 }
 
 pub struct MockApiClient;
 
 impl ApiClient for MockApiClient {
-    fn send(&self, entries: &[String]) -> Result<ApiResponse, ApiError> {
-        if entries.is_empty() {
+    fn send(&self, prompt: &str, images_base64: &[String]) -> Result<ApiResponse, ApiError> {
+        if prompt.is_empty() && images_base64.is_empty() {
             return Ok(ApiResponse {
                 text: String::new(),
             });
         }
-        let text = entries.join("\n---\n");
+        let mut text = prompt.to_string();
+        if !images_base64.is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&format!("[{} image(s)]", images_base64.len()));
+        }
         Ok(ApiResponse { text })
     }
 }
 
-const API_BASE: &str = "https://loudlydawn.dev";
+const API_BASE: &str = "http://127.0.0.1:8000";
 
 #[derive(Deserialize)]
 struct ChatResponse {
     text: String,
 }
 
+#[derive(Serialize)]
+struct ChatRequest<'a> {
+    prompt: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    images_base64: Option<&'a [String]>,
+}
+
 pub struct HttpApiClient;
 
 impl ApiClient for HttpApiClient {
-    fn send(&self, entries: &[String]) -> Result<ApiResponse, ApiError> {
-        if entries.is_empty() {
+    fn send(&self, prompt: &str, images_base64: &[String]) -> Result<ApiResponse, ApiError> {
+        if prompt.is_empty() && images_base64.is_empty() {
             return Ok(ApiResponse {
                 text: String::new(),
             });
         }
-        let prompt = entries.join("\n----\n");
         let url = format!("{API_BASE}/chat/message");
+        let body = ChatRequest {
+            prompt,
+            images_base64: (!images_base64.is_empty()).then_some(images_base64),
+        };
         let resp = ureq::post(&url)
             .set("Content-Type", "application/json")
-            .send_json(ureq::json!({ "prompt": prompt }))
+            .send_json(body)
             .map_err(|e| ApiError::NetworkError(e.to_string()))?;
         let chat: ChatResponse = resp
             .into_json()
@@ -81,7 +97,7 @@ mod tests {
     #[test]
     fn test_mock_send_empty() {
         let client = MockApiClient;
-        let result = client.send(&[]);
+        let result = client.send("", &[]);
         assert!(result.is_ok());
         assert_eq!(result.unwrap().text, "");
     }
@@ -89,7 +105,7 @@ mod tests {
     #[test]
     fn test_mock_send_single() {
         let client = MockApiClient;
-        let result = client.send(&["hello world".to_string()]);
+        let result = client.send("hello world", &[]);
         assert!(result.is_ok());
         assert_eq!(result.unwrap().text, "hello world");
     }
@@ -97,14 +113,21 @@ mod tests {
     #[test]
     fn test_mock_send_multiple() {
         let client = MockApiClient;
-        let entries = vec![
-            "first".to_string(),
-            "second".to_string(),
-            "third".to_string(),
-        ];
-        let result = client.send(&entries);
+        let result = client.send("first\n----\nsecond\n----\nthird", &[]);
         assert!(result.is_ok());
-        assert_eq!(result.unwrap().text, "first\n---\nsecond\n---\nthird");
+        assert_eq!(result.unwrap().text, "first\n----\nsecond\n----\nthird");
+    }
+
+    #[test]
+    fn test_mock_send_images() {
+        let client = MockApiClient;
+        let images = vec![
+            "data:image/png;base64,a".to_string(),
+            "data:image/png;base64,b".to_string(),
+        ];
+        let result = client.send("", &images);
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap().text, "[2 image(s)]");
     }
 
     #[test]

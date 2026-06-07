@@ -1,6 +1,6 @@
 // UI layout and drawing
 
-use crate::app::{AppState, DockState, OcrMode, SendState, Tab};
+use crate::app::{AppState, CaptureMode, DockState, SendState, Tab};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DCRenderTarget, ID2D1Factory, ID2D1StrokeStyle, D2D1_CAP_STYLE_FLAT, D2D1_DASH_STYLE_DASH,
@@ -47,13 +47,13 @@ pub const ACCENT_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
     b: 0.6,
     a: 0.09,
 };
-pub const OCR_ACTIVE_BG_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
+pub const CAPTURE_ACTIVE_BG_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.18,
     g: 0.50,
     b: 0.62,
     a: 0.055,
 };
-const OCR_ACTIVE_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
+const CAPTURE_ACTIVE_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.18,
     g: 0.62,
     b: 0.74,
@@ -134,7 +134,7 @@ const TAB_SEPARATOR_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CollapsedAction {
-    Ocr,
+    Capture,
     Clear,
     Quit,
     Expand,
@@ -147,8 +147,8 @@ pub enum CollapsedAction {
 struct PillLayout {
     // Toggle visibility button
     toggle_rect: D2D_RECT_F,
-    // OCR button
-    ocr_rect: D2D_RECT_F,
+    // Capture button
+    capture_rect: D2D_RECT_F,
     // Drop zone (dashed border rectangle)
     drop_zone_rect: D2D_RECT_F,
     // Badge circle center + radius
@@ -168,7 +168,7 @@ fn compute_pill_layout() -> PillLayout {
     let cy = pill_h / 2.0; // vertical center
 
     // Left-to-right layout:
-    // [8px pad] [OCR] [6px] [Drop Zone] [6px] [Badge 20×20] [6px] [Clear 24×24] [6px] [Quit 24×24] [6px] [Expand 24×24] [6px] [Toggle 32×32] [8px pad]
+    // [8px pad] [Capture] [6px] [Drop Zone] [6px] [Badge 20×20] [6px] [Clear 24×24] [6px] [Quit 24×24] [6px] [Expand 24×24] [6px] [Toggle 32×32] [8px pad]
     let mut x = PILL_PADDING;
 
     // Toggle visibility button (rightmost, fixed distance from right edge)
@@ -179,7 +179,7 @@ fn compute_pill_layout() -> PillLayout {
         bottom: cy + TOGGLE_BUTTON_SIZE / 2.0,
     };
 
-    let ocr_rect = D2D_RECT_F {
+    let capture_rect = D2D_RECT_F {
         left: x,
         top: cy - BUTTON_SIZE / 2.0,
         right: x + BUTTON_SIZE,
@@ -231,7 +231,7 @@ fn compute_pill_layout() -> PillLayout {
 
     PillLayout {
         toggle_rect,
-        ocr_rect,
+        capture_rect,
         drop_zone_rect,
         badge_center_x,
         badge_center_y,
@@ -332,8 +332,8 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
 
     // ── Drop zone (always visible, even when hidden) ────────────────────────
 
-    let has_entries = !state.buffer.is_empty();
-    let drop_border_color = if has_entries {
+    let has_items = state.has_buffered_items();
+    let drop_border_color = if has_items {
         DROP_ZONE_ACTIVE_BORDER
     } else {
         DROP_ZONE_BORDER
@@ -367,49 +367,49 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
         .expect("dz fill brush");
     rt.FillRoundedRectangle(&dz_rounded, &dz_fill_brush);
 
-    // ── OCR button (available beside the drop zone, including hidden mode) ──
+    // ── Capture button (available beside the drop zone, including hidden mode) ──
 
-    let ocr_active = state.ocr_mode != OcrMode::Idle;
-    let ocr_border_color = if ocr_active {
-        OCR_ACTIVE_COLOR
+    let capture_active = state.capture_mode != CaptureMode::Idle;
+    let capture_border_color = if capture_active {
+        CAPTURE_ACTIVE_COLOR
     } else {
         DROP_ZONE_BORDER
     };
-    let ocr_text_color = if ocr_active {
-        OCR_ACTIVE_COLOR
+    let capture_text_color = if capture_active {
+        CAPTURE_ACTIVE_COLOR
     } else {
         TEXT_COLOR
     };
-    let ocr_border_brush = rt
-        .CreateSolidColorBrush(&ocr_border_color, None)
-        .expect("ocr border brush");
-    let ocr_text_brush = rt
-        .CreateSolidColorBrush(&ocr_text_color, None)
-        .expect("ocr text brush");
-    let ocr_fill_brush = rt
+    let capture_border_brush = rt
+        .CreateSolidColorBrush(&capture_border_color, None)
+        .expect("capture border brush");
+    let capture_text_brush = rt
+        .CreateSolidColorBrush(&capture_text_color, None)
+        .expect("capture text brush");
+    let capture_fill_brush = rt
         .CreateSolidColorBrush(
             &D2D1_COLOR_F {
                 r: 0.18,
                 g: 0.50,
                 b: 0.62,
-                a: if ocr_active { 0.035 } else { 0.008 },
+                a: if capture_active { 0.035 } else { 0.008 },
             },
             None,
         )
-        .expect("ocr fill brush");
-    let ocr_rounded = D2D1_ROUNDED_RECT {
-        rect: layout.ocr_rect,
+        .expect("capture fill brush");
+    let capture_rounded = D2D1_ROUNDED_RECT {
+        rect: layout.capture_rect,
         radiusX: 4.0,
         radiusY: 4.0,
     };
-    rt.FillRoundedRectangle(&ocr_rounded, &ocr_fill_brush);
-    rt.DrawRoundedRectangle(&ocr_rounded, &ocr_border_brush, 1.0, None);
-    let ocr_text: Vec<u16> = "O".encode_utf16().collect();
+    rt.FillRoundedRectangle(&capture_rounded, &capture_fill_brush);
+    rt.DrawRoundedRectangle(&capture_rounded, &capture_border_brush, 1.0, None);
+    let capture_text: Vec<u16> = "I".encode_utf16().collect();
     rt.DrawText(
-        &ocr_text,
+        &capture_text,
         &button_fmt,
-        &layout.ocr_rect,
-        &ocr_text_brush,
+        &layout.capture_rect,
+        &capture_text_brush,
         D2D1_DRAW_TEXT_OPTIONS_NONE,
         DWRITE_MEASURING_MODE_NATURAL,
     );
@@ -421,10 +421,10 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
 
     // ── Remaining brushes ──────────────────────────────────────────────────
 
-    let bg_color = if state.ocr_mode == OcrMode::Idle {
+    let bg_color = if state.capture_mode == CaptureMode::Idle {
         BG_COLOR
     } else {
-        OCR_ACTIVE_BG_COLOR
+        CAPTURE_ACTIVE_BG_COLOR
     };
     let bg_brush = rt.CreateSolidColorBrush(&bg_color, None).expect("bg brush");
     let pill_w = PILL_WIDTH as f32;
@@ -448,8 +448,8 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
 
     // ── Badge (only visible when count > 0) ─────────────────────────────────
 
-    if has_entries {
-        let count = state.buffer.len();
+    if state.image_count() > 0 {
+        let count = state.image_count();
         // Count text
         let count_str = count.to_string();
         let count_text: Vec<u16> = count_str.encode_utf16().collect();
@@ -555,11 +555,11 @@ pub fn hit_test_collapsed(x: f32, y: f32, hidden: bool) -> CollapsedAction {
         return CollapsedAction::ToggleVisibility;
     }
 
-    if point_in_rect(x, y, &layout.ocr_rect) {
-        return CollapsedAction::Ocr;
+    if point_in_rect(x, y, &layout.capture_rect) {
+        return CollapsedAction::Capture;
     }
 
-    // When hidden, only toggle, OCR, and drag are available
+    // When hidden, only toggle, capture, and drag are available
     if hidden {
         return CollapsedAction::DragHandle;
     }
@@ -615,6 +615,7 @@ impl ScrollState {
 pub enum ExpandedAction {
     SelectTab(Tab),
     DeleteEntry(usize), // entry ID
+    DeleteImageEntry(usize),
     Send,
     Collapse,
     ToggleVisibility,
@@ -709,6 +710,7 @@ unsafe fn measure_entry_height(
 pub unsafe fn compute_buffer_content_height(
     dwrite: &IDWriteFactory,
     entries: &[crate::buffer::BufferEntry],
+    image_entries: &[crate::buffer::ImageBufferEntry],
     panel_w: f32,
 ) -> f32 {
     let entry_gap = 4.0_f32;
@@ -718,6 +720,7 @@ pub unsafe fn compute_buffer_content_height(
         let h = measure_entry_height(dwrite, &entry.text, text_width, 12.0);
         total += h + entry_gap;
     }
+    total += image_entries.len() as f32 * (MIN_ENTRY_HEIGHT + entry_gap);
     total
 }
 
@@ -917,9 +920,11 @@ pub unsafe fn draw_expanded(
     match active_tab {
         Tab::Buffer => {
             let entries = state.buffer.entries();
-            if entries.is_empty() {
+            if !state.has_buffered_items() {
                 // Empty state placeholder
-                let empty_text: Vec<u16> = "Drag text here to start".encode_utf16().collect();
+                let empty_text: Vec<u16> = "Capture images or drag text here to start"
+                    .encode_utf16()
+                    .collect();
                 let empty_rect = D2D_RECT_F {
                     left: ENTRY_PADDING,
                     top: content_top + content_height / 2.0 - 20.0,
@@ -1002,6 +1007,64 @@ pub unsafe fn draw_expanded(
 
                     cur_y += entry_h + entry_gap;
                 }
+
+                for entry in state.image_buffer.entries().iter() {
+                    let entry_h = MIN_ENTRY_HEIGHT;
+                    if cur_y + entry_h < content_top {
+                        cur_y += entry_h + entry_gap;
+                        continue;
+                    }
+                    if cur_y > content_bottom {
+                        break;
+                    }
+
+                    let entry_rect = D2D_RECT_F {
+                        left: ENTRY_PADDING,
+                        top: cur_y,
+                        right: panel_w - ENTRY_PADDING,
+                        bottom: cur_y + entry_h,
+                    };
+                    let entry_rounded = D2D1_ROUNDED_RECT {
+                        rect: entry_rect,
+                        radiusX: 6.0,
+                        radiusY: 6.0,
+                    };
+                    rt.FillRoundedRectangle(&entry_rounded, &entry_bg_brush);
+
+                    let label_u16: Vec<u16> = entry.label.encode_utf16().collect();
+                    let label_rect = D2D_RECT_F {
+                        left: ENTRY_PADDING * 2.0,
+                        top: cur_y + ENTRY_VPAD,
+                        right: panel_w - ENTRY_PADDING * 2.0 - BUTTON_SIZE,
+                        bottom: cur_y + entry_h - ENTRY_VPAD,
+                    };
+                    rt.DrawText(
+                        &label_u16,
+                        &entry_fmt,
+                        &label_rect,
+                        &text_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+
+                    let delete_rect = D2D_RECT_F {
+                        left: panel_w - ENTRY_PADDING - BUTTON_SIZE,
+                        top: cur_y + (entry_h - BUTTON_SIZE) / 2.0,
+                        right: panel_w - ENTRY_PADDING,
+                        bottom: cur_y + (entry_h + BUTTON_SIZE) / 2.0,
+                    };
+                    let delete_text: Vec<u16> = "\u{00D7}".encode_utf16().collect();
+                    rt.DrawText(
+                        &delete_text,
+                        &button_fmt,
+                        &delete_rect,
+                        &dim_brush,
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+
+                    cur_y += entry_h + entry_gap;
+                }
             }
         }
         Tab::Response => {
@@ -1049,7 +1112,7 @@ pub unsafe fn draw_expanded(
             radiusY: 8.0,
         };
 
-        let can_send = !state.buffer.is_empty() && state.send_state == SendState::Idle;
+        let can_send = state.has_buffered_items() && state.send_state == SendState::Idle;
         let send_border_brush = rt
             .CreateSolidColorBrush(
                 &D2D1_COLOR_F {
@@ -1193,6 +1256,19 @@ pub unsafe fn hit_test_expanded(
             };
             if point_in_rect(x, y, &delete_rect) {
                 return ExpandedAction::DeleteEntry(entry.id);
+            }
+            cur_y += entry_h + entry_gap;
+        }
+        for entry in state.image_buffer.entries().iter() {
+            let entry_h = MIN_ENTRY_HEIGHT;
+            let delete_rect = D2D_RECT_F {
+                left: panel_w - ENTRY_PADDING - BUTTON_SIZE,
+                top: cur_y + (entry_h - BUTTON_SIZE) / 2.0,
+                right: panel_w - ENTRY_PADDING,
+                bottom: cur_y + (entry_h + BUTTON_SIZE) / 2.0,
+            };
+            if point_in_rect(x, y, &delete_rect) {
+                return ExpandedAction::DeleteImageEntry(entry.id);
             }
             cur_y += entry_h + entry_gap;
         }

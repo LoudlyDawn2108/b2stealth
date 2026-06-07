@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::api::{ApiClient, HttpApiClient};
-use crate::app::{AppState, DockState, OcrMode, Tab};
+use crate::app::{AppState, CaptureMode, DockState, Tab};
 use crate::graphics::Graphics;
 use crate::ui;
 
@@ -30,9 +30,9 @@ const WINDOW_HEIGHT: i32 = 50;
 
 /// Custom message ID for re-render requests (e.g., after drop target adds text).
 pub const WM_APP_RERENDER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
-pub const WM_APP_OCR_RUNNING: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
-pub const WM_APP_OCR_COMPLETE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
-pub const WM_APP_OCR_CANCELLED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 4;
+pub const WM_APP_CAPTURE_RUNNING: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
+pub const WM_APP_CAPTURE_COMPLETE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
+pub const WM_APP_CAPTURE_CANCELLED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 4;
 
 /// Shared application context stored in GWLP_USERDATA for WndProc access.
 pub struct WndState {
@@ -358,21 +358,21 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                                 drop(state);
                                 render_current_state(hwnd, wnd);
                             }
-                            ui::CollapsedAction::Ocr => {
+                            ui::CollapsedAction::Capture => {
                                 let start_overlay = {
-                                    let mut state = wnd.state.lock().expect("lock for ocr");
-                                    state.arm_ocr()
+                                    let mut state = wnd.state.lock().expect("lock for capture");
+                                    state.arm_capture()
                                 };
                                 render_current_state(hwnd, wnd);
                                 if start_overlay {
-                                    if let Err(error) = crate::ocr_overlay::start(hwnd) {
+                                    if let Err(error) = crate::capture_overlay::start(hwnd) {
                                         eprintln!(
-                                            "[b2stealth] Failed to start OCR overlay: {error}"
+                                            "[b2stealth] Failed to start capture overlay: {error}"
                                         );
                                         {
                                             let mut state =
-                                                wnd.state.lock().expect("lock for ocr cancel");
-                                            state.cancel_ocr();
+                                                wnd.state.lock().expect("lock for capture cancel");
+                                            state.cancel_capture();
                                         }
                                         render_current_state(hwnd, wnd);
                                     }
@@ -440,25 +440,41 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                                 }
                                 render_current_state(hwnd, wnd);
                             }
+                            ui::ExpandedAction::DeleteImageEntry(id) => {
+                                {
+                                    let mut state =
+                                        wnd.state.lock().expect("lock for image delete");
+                                    state.remove_image_entry(id);
+                                }
+                                render_current_state(hwnd, wnd);
+                            }
                             ui::ExpandedAction::Send => {
-                                let entries: Vec<String> = {
+                                let (prompt, images_base64): (String, Vec<String>) = {
                                     let mut state = wnd.state.lock().expect("lock for send");
                                     if !state.start_send() {
                                         return LRESULT(0);
                                     }
                                     state.hidden = true;
-                                    state
+                                    let prompt = state
                                         .buffer
                                         .entries()
                                         .iter()
                                         .map(|e| e.text.clone())
-                                        .collect()
+                                        .collect::<Vec<_>>()
+                                        .join("\n----\n");
+                                    let images_base64 = state
+                                        .image_buffer
+                                        .entries()
+                                        .iter()
+                                        .map(|e| e.data_url.clone())
+                                        .collect();
+                                    (prompt, images_base64)
                                 };
                                 // Re-render to hide UI before blocking call
                                 render_current_state(hwnd, wnd);
                                 // Synchronous API call (UI hidden during request)
                                 let client = HttpApiClient;
-                                let result = client.send(&entries);
+                                let result = client.send(&prompt, &images_base64);
                                 {
                                     let mut state =
                                         wnd.state.lock().expect("lock for send complete");
@@ -489,40 +505,41 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             }
             LRESULT(0)
         }
-        WM_APP_OCR_RUNNING => {
+        WM_APP_CAPTURE_RUNNING => {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
             if ptr != 0 {
                 let wnd = &mut *(ptr as *mut WndState);
                 {
-                    let mut state = wnd.state.lock().expect("lock for ocr running");
-                    state.start_ocr();
+                    let mut state = wnd.state.lock().expect("lock for capture running");
+                    state.start_capture();
                 }
                 render_current_state(hwnd, wnd);
             }
             LRESULT(0)
         }
-        WM_APP_OCR_COMPLETE => {
+        WM_APP_CAPTURE_COMPLETE => {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
             if ptr != 0 {
                 let wnd = &mut *(ptr as *mut WndState);
                 let result = if lparam.0 == 0 {
-                    Err("OCR completed without a result".to_string())
+                    Err("Capture completed without a result".to_string())
                 } else {
-                    let boxed = Box::from_raw(lparam.0 as *mut crate::ocr_overlay::OcrResult);
+                    let boxed =
+                        Box::from_raw(lparam.0 as *mut crate::capture_overlay::CaptureResult);
                     boxed.result
                 };
 
                 {
-                    let mut state = wnd.state.lock().expect("lock for ocr complete");
-                    state.finish_ocr();
+                    let mut state = wnd.state.lock().expect("lock for capture complete");
+                    state.finish_capture();
                     match result {
-                        Ok(text) => {
-                            if !text.trim().is_empty() {
-                                state.add_text(text);
+                        Ok(data_url) => {
+                            if !data_url.trim().is_empty() {
+                                state.add_image(data_url);
                             }
                         }
                         Err(error) => {
-                            eprintln!("[b2stealth] OCR failed: {error}");
+                            eprintln!("[b2stealth] Capture failed: {error}");
                         }
                     }
                 }
@@ -530,14 +547,14 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             }
             LRESULT(0)
         }
-        WM_APP_OCR_CANCELLED => {
+        WM_APP_CAPTURE_CANCELLED => {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
             if ptr != 0 {
                 let wnd = &mut *(ptr as *mut WndState);
                 {
-                    let mut state = wnd.state.lock().expect("lock for ocr cancel");
-                    if state.ocr_mode != OcrMode::Idle {
-                        state.cancel_ocr();
+                    let mut state = wnd.state.lock().expect("lock for capture cancel");
+                    if state.capture_mode != CaptureMode::Idle {
+                        state.cancel_capture();
                     }
                 }
                 render_current_state(hwnd, wnd);
@@ -579,6 +596,7 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                         let total = ui::compute_buffer_content_height(
                             &wnd.graphics.dwrite_factory,
                             state.buffer.entries(),
+                            state.image_buffer.entries(),
                             panel_w,
                         );
                         wnd.scroll_state.update_max(total, visible);

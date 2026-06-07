@@ -4,9 +4,9 @@
 mod api;
 mod app;
 mod buffer;
+mod capture_overlay;
 mod drop_target;
 mod graphics;
-mod ocr_overlay;
 mod tray;
 mod ui;
 mod window;

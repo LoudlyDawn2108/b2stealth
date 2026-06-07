@@ -1,10 +1,9 @@
 use std::ffi::c_void;
-use std::io::Write;
-use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::io::Cursor;
 use std::thread;
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use image::ImageFormat;
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -42,7 +41,7 @@ impl ScreenRect {
     }
 }
 
-pub struct OcrResult {
+pub struct CaptureResult {
     pub result: Result<String, String>,
 }
 
@@ -61,7 +60,7 @@ struct OverlayState {
 pub fn start(main_hwnd: HWND) -> windows::core::Result<()> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class_name = w!("B2StealthOcrOverlayClass");
+        let class_name = w!("B2StealthCaptureOverlayClass");
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
@@ -82,7 +81,7 @@ pub fn start(main_hwnd: HWND) -> windows::core::Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class_name,
-            w!("B2Stealth OCR Selection"),
+            w!("B2Stealth Capture Selection"),
             WS_POPUP,
             virtual_left,
             virtual_top,
@@ -174,19 +173,19 @@ unsafe fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                         let main_hwnd = state.main_hwnd;
                         let _ = PostMessageW(
                             Some(main_hwnd),
-                            crate::window::WM_APP_OCR_RUNNING,
+                            crate::window::WM_APP_CAPTURE_RUNNING,
                             WPARAM(0),
                             LPARAM(0),
                         );
                         let _ = ShowWindow(hwnd, SW_HIDE);
-                        spawn_ocr_worker(main_hwnd, rect);
+                        spawn_capture_worker(main_hwnd, rect);
                         let _ = DestroyWindow(hwnd);
                     } else {
                         state.completed = true;
                         let main_hwnd = state.main_hwnd;
                         let _ = PostMessageW(
                             Some(main_hwnd),
-                            crate::window::WM_APP_OCR_CANCELLED,
+                            crate::window::WM_APP_CAPTURE_CANCELLED,
                             WPARAM(0),
                             LPARAM(0),
                         );
@@ -202,7 +201,7 @@ unsafe fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                     state.completed = true;
                     let _ = PostMessageW(
                         Some(state.main_hwnd),
-                        crate::window::WM_APP_OCR_CANCELLED,
+                        crate::window::WM_APP_CAPTURE_CANCELLED,
                         WPARAM(0),
                         LPARAM(0),
                     );
@@ -219,7 +218,7 @@ unsafe fn overlay_wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
                 if !state.completed {
                     let _ = PostMessageW(
                         Some(state.main_hwnd),
-                        crate::window::WM_APP_OCR_CANCELLED,
+                        crate::window::WM_APP_CAPTURE_CANCELLED,
                         WPARAM(0),
                         LPARAM(0),
                     );
@@ -348,8 +347,6 @@ fn draw_selection(pixels: &mut [u8], width: i32, height: i32, start: POINT, curr
             let idx = ((y * width + x) * 4) as usize;
             if x == left || x == right || y == top || y == bottom {
                 set_bgra(&mut pixels[idx..idx + 4], 38, 180, 220, 120);
-            } else {
-                set_bgra(&mut pixels[idx..idx + 4], 38, 180, 220, 34);
             }
         }
     }
@@ -366,17 +363,17 @@ fn premultiply(value: u8, alpha: u8) -> u8 {
     ((value as u16 * alpha as u16 + 127) / 255) as u8
 }
 
-fn spawn_ocr_worker(main_hwnd: HWND, rect: ScreenRect) {
+fn spawn_capture_worker(main_hwnd: HWND, rect: ScreenRect) {
     let hwnd_value = main_hwnd.0 as isize;
     thread::spawn(move || {
-        let result = run_ocr(rect);
-        let boxed = Box::new(OcrResult { result });
+        let result = capture_rect_to_png_data_url(rect);
+        let boxed = Box::new(CaptureResult { result });
         let hwnd = HWND(hwnd_value as *mut c_void);
         unsafe {
             let raw = Box::into_raw(boxed);
             if PostMessageW(
                 Some(hwnd),
-                crate::window::WM_APP_OCR_COMPLETE,
+                crate::window::WM_APP_CAPTURE_COMPLETE,
                 WPARAM(0),
                 LPARAM(raw as isize),
             )
@@ -388,102 +385,23 @@ fn spawn_ocr_worker(main_hwnd: HWND, rect: ScreenRect) {
     });
 }
 
-fn run_ocr(rect: ScreenRect) -> Result<String, String> {
+fn capture_rect_to_png_data_url(rect: ScreenRect) -> Result<String, String> {
     let bmp = capture_rect_to_bmp_bytes(rect)?;
-    run_tesseract(&bmp)
-}
-
-fn run_tesseract(bmp: &[u8]) -> Result<String, String> {
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-    let tesseract = resolve_tesseract_path()?;
-
-    let mut child = Command::new(tesseract)
-        .arg("stdin")
-        .arg("stdout")
-        .arg("-l")
-        .arg("eng+vie")
-        .arg("--oem")
-        .arg("1")
-        .arg("--psm")
-        .arg("6")
-        .arg("-c")
-        .arg("preserve_interword_spaces=1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|error| format!("failed to start tesseract: {error}"))?;
-
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "failed to open tesseract stdin".to_string())?;
-    stdin
-        .write_all(bmp)
-        .map_err(|error| format!("failed to send screenshot to tesseract: {error}"))?;
-    drop(stdin);
-
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("failed to wait for tesseract: {error}"))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            format!("tesseract exited with status {}", output.status)
-        } else {
-            stderr
-        });
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .trim_end_matches(['\r', '\n'])
-        .to_string())
-}
-
-fn resolve_tesseract_path() -> Result<PathBuf, String> {
-    if let Ok(configured) = std::env::var("B2STEALTH_TESSERACT_PATH") {
-        let path = PathBuf::from(configured);
-        if path.is_absolute() && path.is_file() {
-            return Ok(path);
-        }
-        return Err(format!(
-            "B2STEALTH_TESSERACT_PATH must point to an absolute file path: {}",
-            path.display()
-        ));
-    }
-
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(dir) = exe_path.parent() {
-            let side_by_side = dir.join("tesseract.exe");
-            if side_by_side.is_file() {
-                return Ok(side_by_side);
-            }
-        }
-    }
-
-    for env_var in ["ProgramFiles", "ProgramFiles(x86)"] {
-        if let Ok(root) = std::env::var(env_var) {
-            let candidate = PathBuf::from(root)
-                .join("Tesseract-OCR")
-                .join("tesseract.exe");
-            if candidate.is_file() {
-                return Ok(candidate);
-            }
-        }
-    }
-
-    Err(
-        "tesseract.exe not found; set B2STEALTH_TESSERACT_PATH or place tesseract.exe next to the app".to_string(),
-    )
+    let image = image::load_from_memory_with_format(&bmp, ImageFormat::Bmp)
+        .map_err(|error| format!("failed to decode capture bitmap: {error}"))?;
+    let mut png = Cursor::new(Vec::new());
+    image
+        .write_to(&mut png, ImageFormat::Png)
+        .map_err(|error| format!("failed to encode capture as PNG: {error}"))?;
+    let encoded = STANDARD.encode(png.into_inner());
+    Ok(format!("data:image/png;base64,{encoded}"))
 }
 
 fn capture_rect_to_bmp_bytes(rect: ScreenRect) -> Result<Vec<u8>, String> {
     let width = rect.width();
     let height = rect.height();
     if width <= 0 || height <= 0 {
-        return Err("OCR selection rectangle is empty".to_string());
+        return Err("capture selection rectangle is empty".to_string());
     }
 
     unsafe {

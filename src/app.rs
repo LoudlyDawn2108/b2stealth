@@ -1,6 +1,6 @@
 // Application state machine
 
-use crate::buffer::BufferStore;
+use crate::buffer::{BufferStore, ImageBufferStore};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tab {
@@ -21,7 +21,7 @@ pub enum SendState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum OcrMode {
+pub enum CaptureMode {
     Idle,
     Armed,
     Running,
@@ -30,8 +30,9 @@ pub enum OcrMode {
 pub struct AppState {
     pub dock_state: DockState,
     pub send_state: SendState,
-    pub ocr_mode: OcrMode,
+    pub capture_mode: CaptureMode,
     pub buffer: BufferStore,
+    pub image_buffer: ImageBufferStore,
     pub last_response: Option<String>,
     pub hidden: bool,
     last_tab: Tab,
@@ -42,8 +43,9 @@ impl AppState {
         Self {
             dock_state: DockState::Collapsed,
             send_state: SendState::Idle,
-            ocr_mode: OcrMode::Idle,
+            capture_mode: CaptureMode::Idle,
             buffer: BufferStore::new(),
+            image_buffer: ImageBufferStore::new(),
             last_response: None,
             hidden: false,
             last_tab: Tab::Buffer,
@@ -96,7 +98,7 @@ impl AppState {
 
     /// Start sending if Idle and buffer has entries. Returns true on success.
     pub fn start_send(&mut self) -> bool {
-        if self.send_state == SendState::Idle && !self.buffer.is_empty() {
+        if self.send_state == SendState::Idle && self.has_buffered_items() {
             self.send_state = SendState::Sending;
             true
         } else {
@@ -104,25 +106,25 @@ impl AppState {
         }
     }
 
-    pub fn arm_ocr(&mut self) -> bool {
-        if self.ocr_mode == OcrMode::Idle {
-            self.ocr_mode = OcrMode::Armed;
+    pub fn arm_capture(&mut self) -> bool {
+        if self.capture_mode == CaptureMode::Idle {
+            self.capture_mode = CaptureMode::Armed;
             true
         } else {
             false
         }
     }
 
-    pub fn start_ocr(&mut self) {
-        self.ocr_mode = OcrMode::Running;
+    pub fn start_capture(&mut self) {
+        self.capture_mode = CaptureMode::Running;
     }
 
-    pub fn finish_ocr(&mut self) {
-        self.ocr_mode = OcrMode::Idle;
+    pub fn finish_capture(&mut self) {
+        self.capture_mode = CaptureMode::Idle;
     }
 
-    pub fn cancel_ocr(&mut self) {
-        self.ocr_mode = OcrMode::Idle;
+    pub fn cancel_capture(&mut self) {
+        self.capture_mode = CaptureMode::Idle;
     }
 
     /// Complete a send operation. Sets state back to Idle and stores result.
@@ -139,14 +141,34 @@ impl AppState {
         self.buffer.add(text)
     }
 
+    /// Add an image Data URL to the buffer. Returns the entry ID.
+    pub fn add_image(&mut self, data_url: String) -> usize {
+        let label = format!("Image {}", self.image_buffer.len() + 1);
+        self.image_buffer.add(data_url, label)
+    }
+
     /// Remove an entry by ID. Returns the removed text if found.
     pub fn remove_entry(&mut self, id: usize) -> Option<String> {
         self.buffer.remove(id)
     }
 
+    /// Remove an image entry by ID.
+    pub fn remove_image_entry(&mut self, id: usize) -> bool {
+        self.image_buffer.remove(id).is_some()
+    }
+
     /// Clear all buffer entries.
     pub fn clear_buffer(&mut self) {
         self.buffer.clear();
+        self.image_buffer.clear();
+    }
+
+    pub fn has_buffered_items(&self) -> bool {
+        !self.buffer.is_empty() || !self.image_buffer.is_empty()
+    }
+
+    pub fn image_count(&self) -> usize {
+        self.image_buffer.len()
     }
 
     /// Returns the window size for the current dock state.
@@ -167,8 +189,9 @@ mod tests {
         let app = AppState::new();
         assert_eq!(app.dock_state, DockState::Collapsed);
         assert_eq!(app.send_state, SendState::Idle);
-        assert_eq!(app.ocr_mode, OcrMode::Idle);
+        assert_eq!(app.capture_mode, CaptureMode::Idle);
         assert!(app.buffer.is_empty());
+        assert!(app.image_buffer.is_empty());
         assert!(app.last_response.is_none());
     }
 
@@ -237,6 +260,14 @@ mod tests {
     }
 
     #[test]
+    fn test_start_send_with_image() {
+        let mut app = AppState::new();
+        app.add_image("data:image/png;base64,abc".to_string());
+        assert!(app.start_send());
+        assert_eq!(app.send_state, SendState::Sending);
+    }
+
+    #[test]
     fn test_start_send_empty_buffer() {
         let mut app = AppState::new();
         assert!(!app.start_send());
@@ -281,6 +312,16 @@ mod tests {
     }
 
     #[test]
+    fn test_add_image() {
+        let mut app = AppState::new();
+        let id = app.add_image("data:image/png;base64,abc".to_string());
+        assert_eq!(app.image_count(), 1);
+        let entry = app.image_buffer.get(id).expect("image should exist");
+        assert_eq!(entry.data_url, "data:image/png;base64,abc");
+        assert_eq!(entry.label, "Image 1");
+    }
+
+    #[test]
     fn test_remove_entry() {
         let mut app = AppState::new();
         let id = app.add_text("removable".to_string());
@@ -294,9 +335,10 @@ mod tests {
         let mut app = AppState::new();
         app.add_text("a".to_string());
         app.add_text("b".to_string());
-        app.add_text("c".to_string());
+        app.add_image("data:image/png;base64,c".to_string());
         app.clear_buffer();
         assert!(app.buffer.is_empty());
+        assert!(app.image_buffer.is_empty());
     }
 
     #[test]

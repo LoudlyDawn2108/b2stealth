@@ -1,12 +1,23 @@
-// Text buffer storage
+// Buffer storage
 
 pub struct BufferEntry {
     pub id: usize,
     pub text: String,
 }
 
+pub struct ImageBufferEntry {
+    pub id: usize,
+    pub data_url: String,
+    pub label: String,
+}
+
 pub struct BufferStore {
     entries: Vec<BufferEntry>,
+    next_id: usize,
+}
+
+pub struct ImageBufferStore {
+    entries: Vec<ImageBufferEntry>,
     next_id: usize,
 }
 
@@ -57,6 +68,60 @@ impl BufferStore {
 
     /// Returns a reference to an entry by ID, if it exists.
     pub fn get(&self, id: usize) -> Option<&BufferEntry> {
+        self.entries.iter().find(|e| e.id == id)
+    }
+}
+
+impl ImageBufferStore {
+    pub fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            next_id: 0,
+        }
+    }
+
+    /// Adds an image Data URL to the buffer and returns the entry ID.
+    pub fn add(&mut self, data_url: String, label: String) -> usize {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.entries.push(ImageBufferEntry {
+            id,
+            data_url,
+            label,
+        });
+        id
+    }
+
+    /// Removes an image by ID, returning the removed entry if found.
+    pub fn remove(&mut self, id: usize) -> Option<ImageBufferEntry> {
+        self.entries
+            .iter()
+            .position(|e| e.id == id)
+            .map(|pos| self.entries.remove(pos))
+    }
+
+    /// Clears all image entries from the buffer.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Returns a slice of all image buffer entries.
+    pub fn entries(&self) -> &[ImageBufferEntry] {
+        &self.entries
+    }
+
+    /// Returns the number of image entries in the buffer.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns true if the image buffer has no entries.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Returns a reference to an image entry by ID, if it exists.
+    pub fn get(&self, id: usize) -> Option<&ImageBufferEntry> {
         self.entries.iter().find(|e| e.id == id)
     }
 }
@@ -174,5 +239,40 @@ mod tests {
         assert_eq!(entries[0].text, "alpha");
         assert_eq!(entries[1].text, "beta");
         assert_eq!(entries[2].text, "gamma");
+    }
+
+    #[test]
+    fn test_image_add_single() {
+        let mut store = ImageBufferStore::new();
+        let id = store.add(
+            "data:image/png;base64,abc".to_string(),
+            "Image 1".to_string(),
+        );
+        assert_eq!(store.len(), 1);
+        let entry = store.get(id).expect("image entry should exist");
+        assert_eq!(entry.data_url, "data:image/png;base64,abc");
+        assert_eq!(entry.label, "Image 1");
+    }
+
+    #[test]
+    fn test_image_remove_existing() {
+        let mut store = ImageBufferStore::new();
+        let id = store.add(
+            "data:image/png;base64,abc".to_string(),
+            "Image 1".to_string(),
+        );
+        let removed = store.remove(id).expect("remove image entry");
+        assert_eq!(removed.data_url, "data:image/png;base64,abc");
+        assert!(store.is_empty());
+    }
+
+    #[test]
+    fn test_image_entries_order() {
+        let mut store = ImageBufferStore::new();
+        store.add("data:image/png;base64,a".to_string(), "Image 1".to_string());
+        store.add("data:image/png;base64,b".to_string(), "Image 2".to_string());
+        let entries = store.entries();
+        assert_eq!(entries[0].label, "Image 1");
+        assert_eq!(entries[1].label, "Image 2");
     }
 }

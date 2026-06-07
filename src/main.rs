@@ -6,6 +6,7 @@ mod app;
 mod buffer;
 mod drop_target;
 mod graphics;
+mod ocr_overlay;
 mod tray;
 mod ui;
 mod window;

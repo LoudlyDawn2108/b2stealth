@@ -20,9 +20,17 @@ pub enum SendState {
     Sending,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OcrMode {
+    Idle,
+    Armed,
+    Running,
+}
+
 pub struct AppState {
     pub dock_state: DockState,
     pub send_state: SendState,
+    pub ocr_mode: OcrMode,
     pub buffer: BufferStore,
     pub last_response: Option<String>,
     pub hidden: bool,
@@ -34,6 +42,7 @@ impl AppState {
         Self {
             dock_state: DockState::Collapsed,
             send_state: SendState::Idle,
+            ocr_mode: OcrMode::Idle,
             buffer: BufferStore::new(),
             last_response: None,
             hidden: false,
@@ -95,6 +104,27 @@ impl AppState {
         }
     }
 
+    pub fn arm_ocr(&mut self) -> bool {
+        if self.ocr_mode == OcrMode::Idle {
+            self.ocr_mode = OcrMode::Armed;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn start_ocr(&mut self) {
+        self.ocr_mode = OcrMode::Running;
+    }
+
+    pub fn finish_ocr(&mut self) {
+        self.ocr_mode = OcrMode::Idle;
+    }
+
+    pub fn cancel_ocr(&mut self) {
+        self.ocr_mode = OcrMode::Idle;
+    }
+
     /// Complete a send operation. Sets state back to Idle and stores result.
     pub fn complete_send(&mut self, result: Result<String, String>) {
         self.send_state = SendState::Idle;
@@ -137,6 +167,7 @@ mod tests {
         let app = AppState::new();
         assert_eq!(app.dock_state, DockState::Collapsed);
         assert_eq!(app.send_state, SendState::Idle);
+        assert_eq!(app.ocr_mode, OcrMode::Idle);
         assert!(app.buffer.is_empty());
         assert!(app.last_response.is_none());
     }

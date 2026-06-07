@@ -10,18 +10,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetWindowLongPtrW, GetWindowRect, LoadCursorW,
     PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL,
-    WM_MOUSEACTIVATE, WM_NCLBUTTONDOWN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetSystemMetrics, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTBOTTOM,
-    HTTOPLEFT, HTTOPRIGHT, HTBOTTOMLEFT, HTBOTTOMRIGHT, MINMAXINFO,
-    SM_CXSCREEN, SM_CYSCREEN, WM_GETMINMAXINFO, WM_NCCALCSIZE, WM_NCHITTEST, WM_SIZE,
+    DestroyWindow, GetSystemMetrics, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT,
+    HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MINMAXINFO, SM_CXSCREEN, SM_CYSCREEN,
+    WM_GETMINMAXINFO, WM_NCCALCSIZE, WM_NCHITTEST, WM_SIZE,
 };
 
 use crate::api::{ApiClient, HttpApiClient};
-use crate::app::{AppState, DockState, Tab};
+use crate::app::{AppState, DockState, OcrMode, Tab};
 use crate::graphics::Graphics;
 use crate::ui;
 
@@ -30,6 +30,9 @@ const WINDOW_HEIGHT: i32 = 50;
 
 /// Custom message ID for re-render requests (e.g., after drop target adds text).
 pub const WM_APP_RERENDER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+pub const WM_APP_OCR_RUNNING: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
+pub const WM_APP_OCR_COMPLETE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
+pub const WM_APP_OCR_CANCELLED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 4;
 
 /// Shared application context stored in GWLP_USERDATA for WndProc access.
 pub struct WndState {
@@ -300,8 +303,15 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                     }
                     DockState::Expanded { .. } => {
                         let state = wnd.state.lock().expect("lock for expanded hit");
-                        let action =
-                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset, wnd.expanded_w as f32, wnd.expanded_h as f32, &wnd.graphics.dwrite_factory);
+                        let action = ui::hit_test_expanded(
+                            x,
+                            y,
+                            &state,
+                            wnd.scroll_state.offset,
+                            wnd.expanded_w as f32,
+                            wnd.expanded_h as f32,
+                            &wnd.graphics.dwrite_factory,
+                        );
                         drop(state);
                         if action == ui::ExpandedAction::DragHandle {
                             let _ = ReleaseCapture();
@@ -348,6 +358,26 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                                 drop(state);
                                 render_current_state(hwnd, wnd);
                             }
+                            ui::CollapsedAction::Ocr => {
+                                let start_overlay = {
+                                    let mut state = wnd.state.lock().expect("lock for ocr");
+                                    state.arm_ocr()
+                                };
+                                render_current_state(hwnd, wnd);
+                                if start_overlay {
+                                    if let Err(error) = crate::ocr_overlay::start(hwnd) {
+                                        eprintln!(
+                                            "[b2stealth] Failed to start OCR overlay: {error}"
+                                        );
+                                        {
+                                            let mut state =
+                                                wnd.state.lock().expect("lock for ocr cancel");
+                                            state.cancel_ocr();
+                                        }
+                                        render_current_state(hwnd, wnd);
+                                    }
+                                }
+                            }
                             ui::CollapsedAction::Quit => {
                                 // Safety: DestroyWindow triggers WM_DESTROY for cleanup.
                                 let _ = DestroyWindow(hwnd);
@@ -375,14 +405,20 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                     }
                     DockState::Expanded { .. } => {
                         let state = wnd.state.lock().expect("lock for expanded hit");
-                        let action =
-                            ui::hit_test_expanded(x, y, &state, wnd.scroll_state.offset, wnd.expanded_w as f32, wnd.expanded_h as f32, &wnd.graphics.dwrite_factory);
+                        let action = ui::hit_test_expanded(
+                            x,
+                            y,
+                            &state,
+                            wnd.scroll_state.offset,
+                            wnd.expanded_w as f32,
+                            wnd.expanded_h as f32,
+                            &wnd.graphics.dwrite_factory,
+                        );
                         drop(state);
                         match action {
                             ui::ExpandedAction::Collapse => {
                                 {
-                                    let mut state =
-                                        wnd.state.lock().expect("lock for collapse");
+                                    let mut state = wnd.state.lock().expect("lock for collapse");
                                     state.toggle_expand();
                                 }
                                 wnd.scroll_state = ui::ScrollState::new();
@@ -450,6 +486,61 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                         }
                     }
                 }
+            }
+            LRESULT(0)
+        }
+        WM_APP_OCR_RUNNING => {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if ptr != 0 {
+                let wnd = &mut *(ptr as *mut WndState);
+                {
+                    let mut state = wnd.state.lock().expect("lock for ocr running");
+                    state.start_ocr();
+                }
+                render_current_state(hwnd, wnd);
+            }
+            LRESULT(0)
+        }
+        WM_APP_OCR_COMPLETE => {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if ptr != 0 {
+                let wnd = &mut *(ptr as *mut WndState);
+                let result = if lparam.0 == 0 {
+                    Err("OCR completed without a result".to_string())
+                } else {
+                    let boxed = Box::from_raw(lparam.0 as *mut crate::ocr_overlay::OcrResult);
+                    boxed.result
+                };
+
+                {
+                    let mut state = wnd.state.lock().expect("lock for ocr complete");
+                    state.finish_ocr();
+                    match result {
+                        Ok(text) => {
+                            if !text.trim().is_empty() {
+                                state.add_text(text);
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("[b2stealth] OCR failed: {error}");
+                        }
+                    }
+                }
+                render_current_state(hwnd, wnd);
+            }
+            LRESULT(0)
+        }
+        WM_APP_OCR_CANCELLED => {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if ptr != 0 {
+                let wnd = &mut *(ptr as *mut WndState);
+                {
+                    let mut state = wnd.state.lock().expect("lock for ocr cancel");
+                    if state.ocr_mode != OcrMode::Idle {
+                        state.cancel_ocr();
+                    }
+                }
+                render_current_state(hwnd, wnd);
             }
             LRESULT(0)
         }

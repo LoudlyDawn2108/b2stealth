@@ -1,6 +1,6 @@
 // UI layout and drawing
 
-use crate::app::{AppState, DockState, SendState, Tab};
+use crate::app::{AppState, DockState, OcrMode, SendState, Tab};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DCRenderTarget, ID2D1Factory, ID2D1StrokeStyle, D2D1_CAP_STYLE_FLAT, D2D1_DASH_STYLE_DASH,
@@ -46,6 +46,18 @@ pub const ACCENT_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
     g: 0.6,
     b: 0.6,
     a: 0.09,
+};
+pub const OCR_ACTIVE_BG_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 0.18,
+    g: 0.50,
+    b: 0.62,
+    a: 0.055,
+};
+const OCR_ACTIVE_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 0.18,
+    g: 0.62,
+    b: 0.74,
+    a: 0.16,
 };
 pub const DROP_ZONE_BORDER: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.6,
@@ -122,6 +134,7 @@ const TAB_SEPARATOR_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CollapsedAction {
+    Ocr,
     Clear,
     Quit,
     Expand,
@@ -134,6 +147,8 @@ pub enum CollapsedAction {
 struct PillLayout {
     // Toggle visibility button
     toggle_rect: D2D_RECT_F,
+    // OCR button
+    ocr_rect: D2D_RECT_F,
     // Drop zone (dashed border rectangle)
     drop_zone_rect: D2D_RECT_F,
     // Badge circle center + radius
@@ -153,7 +168,7 @@ fn compute_pill_layout() -> PillLayout {
     let cy = pill_h / 2.0; // vertical center
 
     // Left-to-right layout:
-    // [8px pad] [Drop Zone] [6px] [Badge 20×20] [6px] [Clear 24×24] [6px] [Quit 24×24] [6px] [Expand 24×24] [6px] [Toggle 32×32] [8px pad]
+    // [8px pad] [OCR] [6px] [Drop Zone] [6px] [Badge 20×20] [6px] [Clear 24×24] [6px] [Quit 24×24] [6px] [Expand 24×24] [6px] [Toggle 32×32] [8px pad]
     let mut x = PILL_PADDING;
 
     // Toggle visibility button (rightmost, fixed distance from right edge)
@@ -164,28 +179,24 @@ fn compute_pill_layout() -> PillLayout {
         bottom: cy + TOGGLE_BUTTON_SIZE / 2.0,
     };
 
-    // Drop zone: calculate remaining space
-    // Total used by right-side elements:
-    // badge(20) + gap(6) + clear(24) + gap(6) + quit(24) + gap(6) + expand(24) + gap(6) + toggle(32) + pad(8) = 156
-    let remaining_right = BADGE_RADIUS * 2.0
-        + ELEMENT_GAP
-        + BUTTON_SIZE
-        + ELEMENT_GAP
-        + BUTTON_SIZE
-        + ELEMENT_GAP
-        + BUTTON_SIZE
-        + ELEMENT_GAP
-        + TOGGLE_BUTTON_SIZE
-        + PILL_PADDING;
-    let drop_zone_width = pill_w - x - ELEMENT_GAP - remaining_right;
-    let drop_zone_height = 34.0;
+    let ocr_rect = D2D_RECT_F {
+        left: x,
+        top: cy - BUTTON_SIZE / 2.0,
+        right: x + BUTTON_SIZE,
+        bottom: cy + BUTTON_SIZE / 2.0,
+    };
+    x += BUTTON_SIZE + ELEMENT_GAP;
+
+    // Drop zone: 2:1 rectangle
+    let drop_zone_h = 34.0;
+    let drop_zone_w = drop_zone_h * 2.0;
     let drop_zone_rect = D2D_RECT_F {
         left: x,
-        top: cy - drop_zone_height / 2.0,
-        right: x + drop_zone_width,
-        bottom: cy + drop_zone_height / 2.0,
+        top: cy - drop_zone_h / 2.0,
+        right: x + drop_zone_w,
+        bottom: cy + drop_zone_h / 2.0,
     };
-    x += drop_zone_width + ELEMENT_GAP;
+    x += drop_zone_w + ELEMENT_GAP;
 
     // Badge
     let badge_center_x = x + BADGE_RADIUS;
@@ -220,6 +231,7 @@ fn compute_pill_layout() -> PillLayout {
 
     PillLayout {
         toggle_rect,
+        ocr_rect,
         drop_zone_rect,
         badge_center_x,
         badge_center_y,
@@ -280,8 +292,6 @@ unsafe fn create_dash_style(factory: &ID2D1Factory) -> windows::core::Result<ID2
 /// Calls D2D and DirectWrite COM methods on the render target.
 pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, state: &AppState) {
     let layout = compute_pill_layout();
-    let pill_w = PILL_WIDTH as f32;
-    let pill_h = PILL_HEIGHT as f32;
 
     // ── Brushes (always needed for toggle button) ──────────────────────────
 
@@ -292,13 +302,23 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
 
     let toggle_border_brush = rt
         .CreateSolidColorBrush(
-            &D2D1_COLOR_F { r: 0.6, g: 0.6, b: 0.6, a: 0.08 },
+            &D2D1_COLOR_F {
+                r: 0.6,
+                g: 0.6,
+                b: 0.6,
+                a: 0.08,
+            },
             None,
         )
         .expect("toggle border brush");
     let toggle_fill_brush = rt
         .CreateSolidColorBrush(
-            &D2D1_COLOR_F { r: 0.7, g: 0.7, b: 0.7, a: 0.01 },
+            &D2D1_COLOR_F {
+                r: 0.7,
+                g: 0.7,
+                b: 0.7,
+                a: 0.01,
+            },
             None,
         )
         .expect("toggle fill brush");
@@ -310,18 +330,8 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
     rt.DrawRoundedRectangle(&toggle_rounded, &toggle_border_brush, 1.0, None);
     rt.FillRoundedRectangle(&toggle_rounded, &toggle_fill_brush);
 
+    // ── Drop zone (always visible, even when hidden) ────────────────────────
 
-    // ── When hidden, skip all other elements ────────────────────────────────
-    if state.hidden {
-        return;
-    }
-
-    // ── Remaining brushes ──────────────────────────────────────────────────
-
-    let bg_brush = rt.CreateSolidColorBrush(&BG_COLOR, None).expect("bg brush");
-    let accent_brush = rt
-        .CreateSolidColorBrush(&ACCENT_COLOR, None)
-        .expect("accent brush");
     let has_entries = !state.buffer.is_empty();
     let drop_border_color = if has_entries {
         DROP_ZONE_ACTIVE_BORDER
@@ -331,27 +341,6 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
     let drop_border_brush = rt
         .CreateSolidColorBrush(&drop_border_color, None)
         .expect("drop border brush");
-
-    // ── Text formats ────────────────────────────────────────────────────────
-
-    let label_fmt = create_text_format(dwrite, 10.0, false).expect("label format");
-    let badge_fmt = create_text_format(dwrite, 8.0, true).expect("badge format");
-
-    // ── Background rounded rect ─────────────────────────────────────────────
-
-    let bg_rounded = D2D1_ROUNDED_RECT {
-        rect: D2D_RECT_F {
-            left: 0.0,
-            top: 0.0,
-            right: pill_w,
-            bottom: pill_h,
-        },
-        radiusX: PILL_CORNER_RADIUS,
-        radiusY: PILL_CORNER_RADIUS,
-    };
-    rt.FillRoundedRectangle(&bg_rounded, &bg_brush);
-
-    // ── Drop zone (dashed border rect) ──────────────────────────────────────
 
     // Safety: Calls D2D factory COM method to create stroke style.
     let factory: ID2D1Factory = rt.GetFactory().expect("factory");
@@ -364,16 +353,98 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
     };
     rt.DrawRoundedRectangle(&dz_rounded, &drop_border_brush, 1.5, Some(&dash_style));
 
-    // "Drop" text centered in drop zone
-    let drop_text: Vec<u16> = "Drop".encode_utf16().collect();
+    // Fill with near-invisible brush so the drop zone registers drag hits even when hidden
+    let dz_fill_brush = rt
+        .CreateSolidColorBrush(
+            &D2D1_COLOR_F {
+                r: 0.5,
+                g: 0.5,
+                b: 0.5,
+                a: 0.01,
+            },
+            None,
+        )
+        .expect("dz fill brush");
+    rt.FillRoundedRectangle(&dz_rounded, &dz_fill_brush);
+
+    // ── OCR button (available beside the drop zone, including hidden mode) ──
+
+    let ocr_active = state.ocr_mode != OcrMode::Idle;
+    let ocr_border_color = if ocr_active {
+        OCR_ACTIVE_COLOR
+    } else {
+        DROP_ZONE_BORDER
+    };
+    let ocr_text_color = if ocr_active {
+        OCR_ACTIVE_COLOR
+    } else {
+        TEXT_COLOR
+    };
+    let ocr_border_brush = rt
+        .CreateSolidColorBrush(&ocr_border_color, None)
+        .expect("ocr border brush");
+    let ocr_text_brush = rt
+        .CreateSolidColorBrush(&ocr_text_color, None)
+        .expect("ocr text brush");
+    let ocr_fill_brush = rt
+        .CreateSolidColorBrush(
+            &D2D1_COLOR_F {
+                r: 0.18,
+                g: 0.50,
+                b: 0.62,
+                a: if ocr_active { 0.035 } else { 0.008 },
+            },
+            None,
+        )
+        .expect("ocr fill brush");
+    let ocr_rounded = D2D1_ROUNDED_RECT {
+        rect: layout.ocr_rect,
+        radiusX: 4.0,
+        radiusY: 4.0,
+    };
+    rt.FillRoundedRectangle(&ocr_rounded, &ocr_fill_brush);
+    rt.DrawRoundedRectangle(&ocr_rounded, &ocr_border_brush, 1.0, None);
+    let ocr_text: Vec<u16> = "O".encode_utf16().collect();
     rt.DrawText(
-        &drop_text,
-        &label_fmt,
-        &layout.drop_zone_rect,
-        &drop_border_brush,
+        &ocr_text,
+        &button_fmt,
+        &layout.ocr_rect,
+        &ocr_text_brush,
         D2D1_DRAW_TEXT_OPTIONS_NONE,
         DWRITE_MEASURING_MODE_NATURAL,
     );
+
+    // ── When hidden, skip all other elements ────────────────────────────────
+    if state.hidden {
+        return;
+    }
+
+    // ── Remaining brushes ──────────────────────────────────────────────────
+
+    let bg_color = if state.ocr_mode == OcrMode::Idle {
+        BG_COLOR
+    } else {
+        OCR_ACTIVE_BG_COLOR
+    };
+    let bg_brush = rt.CreateSolidColorBrush(&bg_color, None).expect("bg brush");
+    let pill_w = PILL_WIDTH as f32;
+    let pill_h = PILL_HEIGHT as f32;
+    let bg_rounded = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: pill_w,
+            bottom: pill_h,
+        },
+        radiusX: PILL_CORNER_RADIUS,
+        radiusY: PILL_CORNER_RADIUS,
+    };
+    rt.FillRoundedRectangle(&bg_rounded, &bg_brush);
+    let accent_brush = rt
+        .CreateSolidColorBrush(&ACCENT_COLOR, None)
+        .expect("accent brush");
+
+    let badge_fmt = create_text_format(dwrite, 8.0, true).expect("badge format");
 
     // ── Badge (only visible when count > 0) ─────────────────────────────────
 
@@ -484,11 +555,14 @@ pub fn hit_test_collapsed(x: f32, y: f32, hidden: bool) -> CollapsedAction {
         return CollapsedAction::ToggleVisibility;
     }
 
-    // When hidden, only toggle and drag are available
+    if point_in_rect(x, y, &layout.ocr_rect) {
+        return CollapsedAction::Ocr;
+    }
+
+    // When hidden, only toggle, OCR, and drag are available
     if hidden {
         return CollapsedAction::DragHandle;
     }
-
     if point_in_rect(x, y, &layout.clear_rect) {
         return CollapsedAction::Clear;
     }
@@ -668,8 +742,7 @@ pub unsafe fn draw_expanded(
     scroll_offset: f32,
     panel_w: f32,
     panel_h: f32,
-    ) {
-
+) {
     // ── Toggle visibility button (•) — always drawn ─────────────────────────────
 
     let text_brush = rt
@@ -681,13 +754,23 @@ pub unsafe fn draw_expanded(
 
     let toggle_border_brush = rt
         .CreateSolidColorBrush(
-            &D2D1_COLOR_F { r: 0.6, g: 0.6, b: 0.6, a: 0.08 },
+            &D2D1_COLOR_F {
+                r: 0.6,
+                g: 0.6,
+                b: 0.6,
+                a: 0.08,
+            },
             None,
         )
         .expect("toggle border brush");
     let toggle_fill_brush = rt
         .CreateSolidColorBrush(
-            &D2D1_COLOR_F { r: 0.7, g: 0.7, b: 0.7, a: 0.01 },
+            &D2D1_COLOR_F {
+                r: 0.7,
+                g: 0.7,
+                b: 0.7,
+                a: 0.01,
+            },
             None,
         )
         .expect("toggle fill brush");
@@ -698,7 +781,6 @@ pub unsafe fn draw_expanded(
     };
     rt.DrawRoundedRectangle(&toggle_rounded, &toggle_border_brush, 1.0, None);
     rt.FillRoundedRectangle(&toggle_rounded, &toggle_fill_brush);
-
 
     // ── When hidden, skip all other elements ────────────────────────────────
     if state.hidden {
@@ -798,7 +880,6 @@ pub unsafe fn draw_expanded(
         DWRITE_MEASURING_MODE_NATURAL,
     );
 
-
     // Collapse button [◀] — to the left of toggle button
     let collapse_rect = D2D_RECT_F {
         left: panel_w - PILL_PADDING - TOGGLE_BUTTON_SIZE - ELEMENT_GAP - COLLAPSE_BUTTON_SIZE,
@@ -815,7 +896,6 @@ pub unsafe fn draw_expanded(
         D2D1_DRAW_TEXT_OPTIONS_NONE,
         DWRITE_MEASURING_MODE_NATURAL,
     );
-
 
     // ── Content area ────────────────────────────────────────────────────────
 
@@ -972,13 +1052,23 @@ pub unsafe fn draw_expanded(
         let can_send = !state.buffer.is_empty() && state.send_state == SendState::Idle;
         let send_border_brush = rt
             .CreateSolidColorBrush(
-                &D2D1_COLOR_F { r: 0.6, g: 0.6, b: 0.6, a: 0.08 },
+                &D2D1_COLOR_F {
+                    r: 0.6,
+                    g: 0.6,
+                    b: 0.6,
+                    a: 0.08,
+                },
                 None,
             )
             .expect("send border brush");
         let send_fill_brush = rt
             .CreateSolidColorBrush(
-                &D2D1_COLOR_F { r: 0.7, g: 0.7, b: 0.7, a: 0.01 },
+                &D2D1_COLOR_F {
+                    r: 0.7,
+                    g: 0.7,
+                    b: 0.7,
+                    a: 0.01,
+                },
                 None,
             )
             .expect("send fill brush");
@@ -1015,8 +1105,15 @@ pub unsafe fn draw_expanded(
 
 /// # Safety
 /// Calls DirectWrite COM methods for text measurement.
-pub unsafe fn hit_test_expanded(x: f32, y: f32, state: &AppState, scroll_offset: f32, panel_w: f32, panel_h: f32, dwrite: &IDWriteFactory) -> ExpandedAction {
-
+pub unsafe fn hit_test_expanded(
+    x: f32,
+    y: f32,
+    state: &AppState,
+    scroll_offset: f32,
+    panel_w: f32,
+    panel_h: f32,
+    dwrite: &IDWriteFactory,
+) -> ExpandedAction {
     // Toggle button is always active
     let toggle_rect = expanded_toggle_rect(panel_w);
     if point_in_rect(x, y, &toggle_rect) {

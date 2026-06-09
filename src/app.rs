@@ -36,6 +36,7 @@ pub struct AppState {
     pub last_response: Option<String>,
     pub hidden: bool,
     last_tab: Tab,
+    hidden_before_capture: Option<bool>,
 }
 
 impl AppState {
@@ -49,6 +50,7 @@ impl AppState {
             last_response: None,
             hidden: false,
             last_tab: Tab::Buffer,
+            hidden_before_capture: None,
         }
     }
 
@@ -109,6 +111,8 @@ impl AppState {
     pub fn arm_capture(&mut self) -> bool {
         if self.capture_mode == CaptureMode::Idle {
             self.capture_mode = CaptureMode::Armed;
+            self.hidden_before_capture = Some(self.hidden);
+            self.hidden = true;
             true
         } else {
             false
@@ -121,10 +125,18 @@ impl AppState {
 
     pub fn finish_capture(&mut self) {
         self.capture_mode = CaptureMode::Idle;
+        self.restore_hidden_after_capture();
     }
 
     pub fn cancel_capture(&mut self) {
         self.capture_mode = CaptureMode::Idle;
+        self.restore_hidden_after_capture();
+    }
+
+    fn restore_hidden_after_capture(&mut self) {
+        if let Some(hidden) = self.hidden_before_capture.take() {
+            self.hidden = hidden;
+        }
     }
 
     /// Complete a send operation. Sets state back to Idle and stores result.
@@ -174,7 +186,7 @@ impl AppState {
     /// Returns the window size for the current dock state.
     pub fn window_size(&self) -> (i32, i32) {
         match self.dock_state {
-            DockState::Collapsed => (300, 50),
+            DockState::Collapsed => (272, 50),
             DockState::Expanded { .. } => (500, 700),
         }
     }
@@ -193,6 +205,7 @@ mod tests {
         assert!(app.buffer.is_empty());
         assert!(app.image_buffer.is_empty());
         assert!(app.last_response.is_none());
+        assert!(!app.hidden);
     }
 
     #[test]
@@ -265,6 +278,25 @@ mod tests {
         app.add_image("data:image/png;base64,abc".to_string());
         assert!(app.start_send());
         assert_eq!(app.send_state, SendState::Sending);
+    }
+
+    #[test]
+    fn test_arm_capture_hides_bar_until_finish() {
+        let mut app = AppState::new();
+        assert!(app.arm_capture());
+        assert!(app.hidden);
+        app.finish_capture();
+        assert!(!app.hidden);
+    }
+
+    #[test]
+    fn test_cancel_capture_restores_previous_hidden_state() {
+        let mut app = AppState::new();
+        app.toggle_hidden();
+        assert!(app.arm_capture());
+        assert!(app.hidden);
+        app.cancel_capture();
+        assert!(app.hidden);
     }
 
     #[test]
@@ -344,7 +376,7 @@ mod tests {
     #[test]
     fn test_window_size_collapsed() {
         let app = AppState::new();
-        assert_eq!(app.window_size(), (300, 50));
+        assert_eq!(app.window_size(), (272, 50));
     }
 
     #[test]

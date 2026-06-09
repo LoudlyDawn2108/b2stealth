@@ -57,7 +57,8 @@ fn run() {
         .expect("Failed to register drop target");
 
     // Initialize D2D graphics pipeline
-    let gfx = graphics::Graphics::new(300, 50).expect("Failed to initialize graphics");
+    let gfx = graphics::Graphics::new(ui::PILL_WIDTH, ui::PILL_HEIGHT)
+        .expect("Failed to initialize graphics");
 
     // Set up WndState and store pointer in window's user data
     let mut wnd_state = window::WndState {

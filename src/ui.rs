@@ -1,6 +1,6 @@
 // UI layout and drawing
 
-use crate::app::{AppState, CaptureMode, DockState, SendState, Tab};
+use crate::app::{AppState, DockState, SendState, Tab};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DCRenderTarget, ID2D1Factory, ID2D1StrokeStyle, D2D1_CAP_STYLE_FLAT, D2D1_DASH_STYLE_DASH,
@@ -15,17 +15,17 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_WORD_WRAPPING_WRAP,
 };
 
-// ── Layout constants (collapsed pill: 300×50) ──────────────────────────────
+// ── Layout constants (collapsed pill: controls + 4px gaps) ─────────────────
 
-pub const PILL_WIDTH: i32 = 300;
+pub const PILL_WIDTH: i32 = 272;
 pub const PILL_HEIGHT: i32 = 50;
 pub const PILL_CORNER_RADIUS: f32 = 12.0;
-pub const PILL_PADDING: f32 = 8.0;
+pub const PILL_PADDING: f32 = 4.0;
 pub const ICON_SIZE: f32 = 20.0;
 pub const BUTTON_SIZE: f32 = 24.0;
 pub const TOGGLE_BUTTON_SIZE: f32 = 32.0;
 pub const BADGE_RADIUS: f32 = 10.0;
-pub const ELEMENT_GAP: f32 = 6.0;
+pub const ELEMENT_GAP: f32 = 4.0;
 
 // ── Colors (light-background stealth: barely visible on white) ──────────────
 
@@ -46,18 +46,6 @@ pub const ACCENT_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
     g: 0.6,
     b: 0.6,
     a: 0.09,
-};
-pub const CAPTURE_ACTIVE_BG_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.18,
-    g: 0.50,
-    b: 0.62,
-    a: 0.055,
-};
-const CAPTURE_ACTIVE_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.18,
-    g: 0.62,
-    b: 0.74,
-    a: 0.16,
 };
 pub const DROP_ZONE_BORDER: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.6,
@@ -151,8 +139,9 @@ struct PillLayout {
     capture_rect: D2D_RECT_F,
     // Drop zone (dashed border rectangle)
     drop_zone_rect: D2D_RECT_F,
-    // Badge circle center + radius
-    badge_center_x: f32,
+    // Text and image badge circle centers + radius
+    text_badge_center_x: f32,
+    image_badge_center_x: f32,
     badge_center_y: f32,
     // Clear button
     clear_rect: D2D_RECT_F,
@@ -168,7 +157,7 @@ fn compute_pill_layout() -> PillLayout {
     let cy = pill_h / 2.0; // vertical center
 
     // Left-to-right layout:
-    // [8px pad] [Capture] [6px] [Drop Zone] [6px] [Badge 20×20] [6px] [Clear 24×24] [6px] [Quit 24×24] [6px] [Expand 24×24] [6px] [Toggle 32×32] [8px pad]
+    // [4px pad] [Capture] [4px] [Drop Zone] [4px] [Text Badge] [4px] [Image Badge] [4px] [Clear] [4px] [Quit] [4px] [Expand] [4px] [Toggle] [4px pad]
     let mut x = PILL_PADDING;
 
     // Toggle visibility button (rightmost, fixed distance from right edge)
@@ -198,9 +187,13 @@ fn compute_pill_layout() -> PillLayout {
     };
     x += drop_zone_w + ELEMENT_GAP;
 
-    // Badge
-    let badge_center_x = x + BADGE_RADIUS;
+    // Text badge
+    let text_badge_center_x = x + BADGE_RADIUS;
     let badge_center_y = cy;
+    x += BADGE_RADIUS * 2.0 + ELEMENT_GAP;
+
+    // Image badge
+    let image_badge_center_x = x + BADGE_RADIUS;
     x += BADGE_RADIUS * 2.0 + ELEMENT_GAP;
 
     // Clear button
@@ -233,7 +226,8 @@ fn compute_pill_layout() -> PillLayout {
         toggle_rect,
         capture_rect,
         drop_zone_rect,
-        badge_center_x,
+        text_badge_center_x,
+        image_badge_center_x,
         badge_center_y,
         clear_rect,
         quit_rect,
@@ -369,30 +363,16 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
 
     // ── Capture button (available beside the drop zone, including hidden mode) ──
 
-    let capture_active = state.capture_mode != CaptureMode::Idle;
-    let capture_border_color = if capture_active {
-        CAPTURE_ACTIVE_COLOR
-    } else {
-        DROP_ZONE_BORDER
-    };
-    let capture_text_color = if capture_active {
-        CAPTURE_ACTIVE_COLOR
-    } else {
-        TEXT_COLOR
-    };
     let capture_border_brush = rt
-        .CreateSolidColorBrush(&capture_border_color, None)
+        .CreateSolidColorBrush(&DROP_ZONE_BORDER, None)
         .expect("capture border brush");
-    let capture_text_brush = rt
-        .CreateSolidColorBrush(&capture_text_color, None)
-        .expect("capture text brush");
     let capture_fill_brush = rt
         .CreateSolidColorBrush(
             &D2D1_COLOR_F {
                 r: 0.18,
                 g: 0.50,
                 b: 0.62,
-                a: if capture_active { 0.035 } else { 0.008 },
+                a: 0.008,
             },
             None,
         )
@@ -404,15 +384,6 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
     };
     rt.FillRoundedRectangle(&capture_rounded, &capture_fill_brush);
     rt.DrawRoundedRectangle(&capture_rounded, &capture_border_brush, 1.0, None);
-    let capture_text: Vec<u16> = "I".encode_utf16().collect();
-    rt.DrawText(
-        &capture_text,
-        &button_fmt,
-        &layout.capture_rect,
-        &capture_text_brush,
-        D2D1_DRAW_TEXT_OPTIONS_NONE,
-        DWRITE_MEASURING_MODE_NATURAL,
-    );
 
     // ── When hidden, skip all other elements ────────────────────────────────
     if state.hidden {
@@ -421,12 +392,7 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
 
     // ── Remaining brushes ──────────────────────────────────────────────────
 
-    let bg_color = if state.capture_mode == CaptureMode::Idle {
-        BG_COLOR
-    } else {
-        CAPTURE_ACTIVE_BG_COLOR
-    };
-    let bg_brush = rt.CreateSolidColorBrush(&bg_color, None).expect("bg brush");
+    let bg_brush = rt.CreateSolidColorBrush(&BG_COLOR, None).expect("bg brush");
     let pill_w = PILL_WIDTH as f32;
     let pill_h = PILL_HEIGHT as f32;
     let bg_rounded = D2D1_ROUNDED_RECT {
@@ -446,31 +412,48 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
 
     let badge_fmt = create_text_format(dwrite, 8.0, true).expect("badge format");
 
-    // ── Badge (only visible when count > 0) ─────────────────────────────────
+    // ── Badges (only visible when count > 0) ────────────────────────────────
 
+    let badge_text_brush = rt
+        .CreateSolidColorBrush(
+            &D2D1_COLOR_F {
+                r: 0.5,
+                g: 0.5,
+                b: 0.5,
+                a: 0.15,
+            },
+            None,
+        )
+        .expect("badge text brush");
+
+    if state.buffer.len() > 0 {
+        let count_str = state.buffer.len().to_string();
+        let count_text: Vec<u16> = count_str.encode_utf16().collect();
+        let badge_rect = D2D_RECT_F {
+            left: layout.text_badge_center_x - BADGE_RADIUS,
+            top: layout.badge_center_y - BADGE_RADIUS,
+            right: layout.text_badge_center_x + BADGE_RADIUS,
+            bottom: layout.badge_center_y + BADGE_RADIUS,
+        };
+        rt.DrawText(
+            &count_text,
+            &badge_fmt,
+            &badge_rect,
+            &badge_text_brush,
+            D2D1_DRAW_TEXT_OPTIONS_NONE,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    }
     if state.image_count() > 0 {
         let count = state.image_count();
-        // Count text
         let count_str = count.to_string();
         let count_text: Vec<u16> = count_str.encode_utf16().collect();
         let badge_rect = D2D_RECT_F {
-            left: layout.badge_center_x - BADGE_RADIUS,
+            left: layout.image_badge_center_x - BADGE_RADIUS,
             top: layout.badge_center_y - BADGE_RADIUS,
-            right: layout.badge_center_x + BADGE_RADIUS,
+            right: layout.image_badge_center_x + BADGE_RADIUS,
             bottom: layout.badge_center_y + BADGE_RADIUS,
         };
-        // Faint text on badge (stealth)
-        let badge_text_brush = rt
-            .CreateSolidColorBrush(
-                &D2D1_COLOR_F {
-                    r: 0.5,
-                    g: 0.5,
-                    b: 0.5,
-                    a: 0.15,
-                },
-                None,
-            )
-            .expect("badge text brush");
         rt.DrawText(
             &count_text,
             &badge_fmt,

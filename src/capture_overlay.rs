@@ -23,6 +23,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_POPUP,
 };
 
+const SELECTION_CORNER_R: u8 = 153;
+const SELECTION_CORNER_G: u8 = 153;
+const SELECTION_CORNER_B: u8 = 153;
+const SELECTION_CORNER_A: u8 = 20;
+
 #[derive(Debug, Clone, Copy)]
 struct ScreenRect {
     left: i32,
@@ -341,12 +346,25 @@ fn draw_selection(pixels: &mut [u8], width: i32, height: i32, start: POINT, curr
     if right <= left || bottom <= top {
         return;
     }
+    let corner_len = 12.min((right - left + 1) / 2).min((bottom - top + 1) / 2).max(1);
 
     for y in top..=bottom {
         for x in left..=right {
             let idx = ((y * width + x) * 4) as usize;
-            if x == left || x == right || y == top || y == bottom {
-                set_bgra(&mut pixels[idx..idx + 4], 38, 180, 220, 120);
+            let near_left = x < left + corner_len;
+            let near_right = x > right - corner_len;
+            let near_top = y < top + corner_len;
+            let near_bottom = y > bottom - corner_len;
+            let on_corner_horizontal = (y == top || y == bottom) && (near_left || near_right);
+            let on_corner_vertical = (x == left || x == right) && (near_top || near_bottom);
+            if on_corner_horizontal || on_corner_vertical {
+                set_bgra(
+                    &mut pixels[idx..idx + 4],
+                    SELECTION_CORNER_R,
+                    SELECTION_CORNER_G,
+                    SELECTION_CORNER_B,
+                    SELECTION_CORNER_A,
+                );
             }
         }
     }

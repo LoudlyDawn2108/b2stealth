@@ -25,8 +25,8 @@ use crate::app::{AppState, CaptureMode, DockState, Tab};
 use crate::graphics::Graphics;
 use crate::ui;
 
-const WINDOW_WIDTH: i32 = 300;
-const WINDOW_HEIGHT: i32 = 50;
+const WINDOW_WIDTH: i32 = ui::PILL_WIDTH;
+const WINDOW_HEIGHT: i32 = ui::PILL_HEIGHT;
 
 /// Custom message ID for re-render requests (e.g., after drop target adds text).
 pub const WM_APP_RERENDER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;

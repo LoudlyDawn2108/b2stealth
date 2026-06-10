@@ -85,7 +85,10 @@ impl Graphics {
             self.create_render_target()?;
         }
 
-        let target = self.render_target.as_ref().expect("render target should exist after create");
+        let target = self
+            .render_target
+            .as_ref()
+            .expect("render target should exist after create");
 
         // Safety: D2D BindDC, BeginDraw, EndDraw, and Win32 UpdateLayeredWindow calls.
         // All are on the main STA thread; render target and memory DC are valid.

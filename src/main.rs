@@ -7,6 +7,7 @@ mod buffer;
 mod capture_overlay;
 mod drop_target;
 mod graphics;
+mod system_colors;
 mod tray;
 mod ui;
 mod window;
@@ -42,6 +43,14 @@ fn run() {
     unsafe {
         OleInitialize(None).expect("Failed to initialize OLE");
     }
+
+    let highlight_color_guard = match system_colors::HighlightColorGuard::apply() {
+        Ok(guard) => Some(guard),
+        Err(error) => {
+            eprintln!("[b2stealth] Warning: Failed to apply highlight colors: {error}");
+            None
+        }
+    };
 
     // Create the transparent layered window
     let hwnd = window::create_window().expect("Failed to create window");
@@ -148,6 +157,7 @@ fn run() {
         // Clear the user data pointer before wnd_state goes out of scope
         window::set_wnd_state(hwnd, std::ptr::null_mut());
 
+        drop(highlight_color_guard);
         OleUninitialize();
     }
 }

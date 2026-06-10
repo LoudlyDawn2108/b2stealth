@@ -346,7 +346,10 @@ fn draw_selection(pixels: &mut [u8], width: i32, height: i32, start: POINT, curr
     if right <= left || bottom <= top {
         return;
     }
-    let corner_len = 12.min((right - left + 1) / 2).min((bottom - top + 1) / 2).max(1);
+    let corner_len = 12
+        .min((right - left + 1) / 2)
+        .min((bottom - top + 1) / 2)
+        .max(1);
 
     for y in top..=bottom {
         for x in left..=right {

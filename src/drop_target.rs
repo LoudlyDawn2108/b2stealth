@@ -180,7 +180,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
             }
         }
 
-            // Safety: pdweffect is a valid pointer provided by the OLE subsystem.
+        // Safety: pdweffect is a valid pointer provided by the OLE subsystem.
         unsafe {
             *pdweffect = DROPEFFECT_COPY;
         }

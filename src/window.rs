@@ -483,10 +483,11 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                                         Err(e) => state.complete_send(Err(e.to_string())),
                                     }
                                     state.hidden = false;
-                                    // Switch to Response tab after send
                                     state.set_tab(Tab::Response);
+                                    state.collapse();
                                 }
                                 wnd.scroll_state = ui::ScrollState::new();
+                                resize_for_state(hwnd, wnd, ui::PILL_WIDTH, ui::PILL_HEIGHT);
                                 render_current_state(hwnd, wnd);
                             }
                             ui::ExpandedAction::ToggleVisibility => {

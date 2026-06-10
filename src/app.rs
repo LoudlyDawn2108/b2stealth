@@ -237,6 +237,21 @@ mod tests {
     }
 
     #[test]
+    fn test_collapse_preserves_tab_for_next_expand() {
+        let mut app = AppState::new();
+        app.expand();
+        app.set_tab(Tab::Response);
+        app.collapse();
+        app.expand();
+        assert_eq!(
+            app.dock_state,
+            DockState::Expanded {
+                active_tab: Tab::Response
+            }
+        );
+    }
+
+    #[test]
     fn test_collapse_when_already_collapsed() {
         let mut app = AppState::new();
         app.collapse();

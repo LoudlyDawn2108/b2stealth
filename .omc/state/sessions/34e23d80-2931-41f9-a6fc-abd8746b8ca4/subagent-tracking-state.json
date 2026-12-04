@@ -1,0 +1,30 @@
+{
+  "agents": [
+    {
+      "agent_id": "a06e10ccf6b00930e",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-04T04:06:58.289Z",
+      "parent_mode": "none",
+      "status": "completed",
+      "completed_at": "2026-12-04T04:06:58.289Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    },
+    {
+      "agent_id": "af1161f65cacb2733",
+      "agent_type": "untracked-native-fork",
+      "started_at": "2026-12-04T04:13:59.136Z",
+      "parent_mode": "none",
+      "status": "completed",
+      "completed_at": "2026-12-04T04:13:59.136Z",
+      "synthetic": true,
+      "telemetry_status": "unmatched_stop",
+      "telemetry_note": "SubagentStop arrived without a matching SubagentStart; native Agent/Task start telemetry was not observed."
+    }
+  ],
+  "total_spawned": 0,
+  "total_completed": 2,
+  "total_failed": 0,
+  "last_updated": "2026-12-04T04:13:59.153Z"
+}

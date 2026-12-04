@@ -4,24 +4,39 @@
 mod api;
 mod app;
 mod buffer;
+#[cfg(windows)]
 mod capture_overlay;
+#[cfg(windows)]
 mod drop_target;
+#[cfg(windows)]
 mod graphics;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
 mod system_colors;
+#[cfg(windows)]
 mod tray;
+#[cfg(windows)]
 mod ui;
+#[cfg(windows)]
 mod window;
 
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
+#[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+#[cfg(windows)]
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, PostMessageW, ShowWindow, TranslateMessage, MSG, SW_HIDE,
     SW_SHOWNOACTIVATE,
 };
 
+#[cfg(windows)]
 fn main() {
     // Wrap everything in catch_unwind so panics don't leave orphan resources
     let result = std::panic::catch_unwind(run);
@@ -37,6 +52,12 @@ fn main() {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn main() {
+    linux::run();
+}
+
+#[cfg(windows)]
 fn run() {
     // Safety: OleInitialize(None) initializes OLE on the current thread (STA mode).
     // Must be called before any OLE/COM operations.

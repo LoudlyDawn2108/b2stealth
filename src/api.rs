@@ -51,7 +51,7 @@ impl ApiClient for MockApiClient {
     }
 }
 
-const API_BASE: &str = "http://127.0.0.1:8000";
+const API_BASE: &str = "http://loudlydawn.dev";
 
 #[derive(Deserialize)]
 struct ChatResponse {

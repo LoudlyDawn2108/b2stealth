@@ -3,7 +3,19 @@ name = "b2stealth"
 version = "0.1.0"
 edition = "2021"
 
-[dependencies.windows]
+[dependencies]
+tray-icon = "0.19"
+ureq = { version = "2", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.62"
+windows-numerics = "0.3"
+
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
     "Win32_Graphics_Direct2D",
@@ -22,15 +34,11 @@ features = [
     "Win32_System_LibraryLoader",
 ]
 
-[dependencies]
-tray-icon = "0.19"
-windows-core = "0.62"
-windows-numerics = "0.3"
-ureq = { version = "2", features = ["json"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+# Linux (X11) front-end. gtk 0.18 is the GTK3 binding that tray-icon itself
+# uses on Linux, so the dock and the tray icon share one GTK main loop.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+pangocairo = "0.18"
 
 [profile.release]
 opt-level = "s"

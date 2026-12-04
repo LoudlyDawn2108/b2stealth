@@ -18,8 +18,31 @@ sudo apt install libgtk-3-0t64 gnome-screenshot
 
 Run the release binary with `./b2stealth`. Click the camera button and drag a
 rectangle to add a screenshot. Type text in the expanded panel and press Enter,
-or drop text onto the dock. **Send** transmits the current buffer to the endpoint
-configured in `src/api.rs`.
+or drop text onto the dock. **Send** transmits the current buffer to the default
+endpoint unless you launch the app with `B2STEALTH_API_BASE_URL` set.
+
+## Test with a local server
+
+From the extracted release folder, run `python3 local_api.py` in one Mint
+terminal. This echoes text and reports how many screenshots arrived without
+contacting an external service. For real replies, run
+`python3 local_api.py --openrouter` instead. Enter your key at the hidden
+prompt or set `OPENROUTER_API_KEY` in the server's environment. In this mode,
+the server sends prompts and screenshots to OpenRouter.
+
+OpenRouter mode defaults to `openrouter/free`. To select a model, use
+`--model MODEL_ID` or set `OPENROUTER_MODEL`. Choose a model with image input
+support when testing screenshots.
+
+In another terminal on the Mint desktop, from the same folder, run:
+
+```sh
+B2STEALTH_API_BASE_URL=http://127.0.0.1:8765 ./b2stealth
+```
+
+From the repository, the server script is at `tools/local_api.py`. It uses only
+Python's standard library. Use `--port` if 8765 is in use and set the app's URL
+to the same port.
 
 To build in the included Ubuntu 24.04 environment from the repository root:
 

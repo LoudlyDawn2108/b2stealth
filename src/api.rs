@@ -58,6 +58,11 @@ struct ChatResponse {
     text: String,
 }
 
+#[derive(Deserialize)]
+struct ChatError {
+    error: String,
+}
+
 #[derive(Serialize)]
 struct ChatRequest<'a> {
     prompt: &'a str,
@@ -74,7 +79,10 @@ impl ApiClient for HttpApiClient {
                 text: String::new(),
             });
         }
-        let url = format!("{API_BASE}/chat/message");
+        let configured_base = std::env::var("B2STEALTH_API_BASE_URL").unwrap_or_default();
+        let base = configured_base.trim().trim_end_matches('/');
+        let base = if base.is_empty() { API_BASE } else { base };
+        let url = format!("{base}/chat/message");
         let body = ChatRequest {
             prompt,
             images_base64: (!images_base64.is_empty()).then_some(images_base64),
@@ -82,7 +90,16 @@ impl ApiClient for HttpApiClient {
         let resp = ureq::post(&url)
             .set("Content-Type", "application/json")
             .send_json(body)
-            .map_err(|e| ApiError::NetworkError(e.to_string()))?;
+            .map_err(|error| match error {
+                ureq::Error::Status(status, response) => {
+                    let message = match response.into_json::<ChatError>() {
+                        Ok(body) => format!("HTTP {status}: {}", body.error),
+                        Err(_) => format!("HTTP {status} from {url}"),
+                    };
+                    ApiError::NetworkError(message)
+                }
+                error => ApiError::NetworkError(error.to_string()),
+            })?;
         let chat: ChatResponse = resp
             .into_json()
             .map_err(|e| ApiError::ParseError(e.to_string()))?;

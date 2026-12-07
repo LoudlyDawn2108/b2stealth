@@ -5,7 +5,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use gtk::{gdk, glib, prelude::*};
 
 use crate::{
-    api::{ApiClient, HttpApiClient},
+    api::{self, HttpApiClient},
     app::{AppState, DockState},
 };
 
@@ -430,13 +430,8 @@ pub fn run() {
             send.set_sensitive(false);
             status.set_text("Sending…");
             let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(
-                    HttpApiClient
-                        .send(&prompt, &images)
-                        .map(|r| r.text)
-                        .map_err(|e| e.to_string()),
-                );
+            api::send_async(HttpApiClient::from_env(), prompt, images, move |result| {
+                let _ = tx.send(result.map(|r| r.text).map_err(|e| e.to_string()));
             });
             let state = state.clone();
             let status = status.clone();

@@ -18,8 +18,11 @@ sudo apt install libgtk-3-0t64 gnome-screenshot
 
 Run the release binary with `./b2stealth`. Click the camera button and drag a
 rectangle to add a screenshot. Type text in the expanded panel and press Enter,
-or drop text onto the dock. **Send** transmits the current buffer to the default
-endpoint unless you launch the app with `B2STEALTH_API_BASE_URL` set.
+or drop text onto the dock. **Send** posts the current buffer to an
+OpenAI-compatible `/chat/completions` endpoint. The endpoint, model and key come
+from `.env` in the repository root and are embedded at build time (see
+`.env.example`). The `B2STEALTH_API_BASE_URL`, `B2STEALTH_MODEL` and
+`B2STEALTH_API_KEY` environment variables override them at run time.
 
 ## Test with a local server
 

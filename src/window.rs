@@ -8,7 +8,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetWindowLongPtrW, GetWindowRect, LoadCursorW,
-    PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
     SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
     WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_GETMINMAXINFO, WM_NCCALCSIZE, WM_NCHITTEST, WM_SIZE,
 };
 
-use crate::api::{ApiClient, HttpApiClient};
+use crate::api::{self, HttpApiClient};
 use crate::app::{AppState, CaptureMode, DockState, Tab};
 use crate::graphics::Graphics;
 use crate::ui;
@@ -33,6 +33,8 @@ pub const WM_APP_RERENDER: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP
 pub const WM_APP_CAPTURE_RUNNING: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
 pub const WM_APP_CAPTURE_COMPLETE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 3;
 pub const WM_APP_CAPTURE_CANCELLED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 4;
+/// Posted by the send worker; LPARAM owns a `Box<Result<String, String>>`.
+pub const WM_APP_SEND_COMPLETE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 5;
 
 /// Shared application context stored in GWLP_USERDATA for WndProc access.
 pub struct WndState {
@@ -470,25 +472,34 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                                         .collect();
                                     (prompt, images_base64)
                                 };
-                                // Re-render to hide UI before blocking call
                                 render_current_state(hwnd, wnd);
-                                // Synchronous API call (UI hidden during request)
-                                let client = HttpApiClient;
-                                let result = client.send(&prompt, &images_base64);
-                                {
-                                    let mut state =
-                                        wnd.state.lock().expect("lock for send complete");
-                                    match result {
-                                        Ok(response) => state.complete_send(Ok(response.text)),
-                                        Err(e) => state.complete_send(Err(e.to_string())),
-                                    }
-                                    state.hidden = false;
-                                    state.set_tab(Tab::Response);
-                                    state.collapse();
-                                }
-                                wnd.scroll_state = ui::ScrollState::new();
-                                resize_for_state(hwnd, wnd, ui::PILL_WIDTH, ui::PILL_HEIGHT);
-                                render_current_state(hwnd, wnd);
+                                // Send on a worker thread; the result comes back
+                                // as WM_APP_SEND_COMPLETE so the UI never blocks.
+                                let hwnd_value = hwnd.0 as isize;
+                                api::send_async(
+                                    HttpApiClient::from_env(),
+                                    prompt,
+                                    images_base64,
+                                    move |result| {
+                                        let result: Result<String, String> =
+                                            result.map(|r| r.text).map_err(|e| e.to_string());
+                                        let raw = Box::into_raw(Box::new(result));
+                                        let hwnd =
+                                            HWND(hwnd_value as *mut std::ffi::c_void);
+                                        unsafe {
+                                            if PostMessageW(
+                                                Some(hwnd),
+                                                WM_APP_SEND_COMPLETE,
+                                                WPARAM(0),
+                                                LPARAM(raw as isize),
+                                            )
+                                            .is_err()
+                                            {
+                                                drop(Box::from_raw(raw));
+                                            }
+                                        }
+                                    },
+                                );
                             }
                             ui::ExpandedAction::ToggleVisibility => {
                                 {
@@ -544,6 +555,28 @@ unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                         }
                     }
                 }
+                render_current_state(hwnd, wnd);
+            }
+            LRESULT(0)
+        }
+        WM_APP_SEND_COMPLETE => {
+            let result = if lparam.0 == 0 {
+                Err("Send completed without a result".to_string())
+            } else {
+                *Box::from_raw(lparam.0 as *mut Result<String, String>)
+            };
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+            if ptr != 0 {
+                let wnd = &mut *(ptr as *mut WndState);
+                {
+                    let mut state = wnd.state.lock().expect("lock for send complete");
+                    state.complete_send(result);
+                    state.hidden = false;
+                    state.set_tab(Tab::Response);
+                    state.collapse();
+                }
+                wnd.scroll_state = ui::ScrollState::new();
+                resize_for_state(hwnd, wnd, ui::PILL_WIDTH, ui::PILL_HEIGHT);
                 render_current_state(hwnd, wnd);
             }
             LRESULT(0)

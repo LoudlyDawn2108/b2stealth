@@ -3,11 +3,12 @@
 
 use std::fs;
 
-const KEYS: [&str; 4] = [
+const KEYS: [&str; 5] = [
     "B2STEALTH_API_BASE_URL",
     "B2STEALTH_MODEL",
     "B2STEALTH_API_KEY",
     "B2STEALTH_SYSTEM_PROMPT",
+    "B2STEALTH_REASONING_EFFORT",
 ];
 
 fn main() {

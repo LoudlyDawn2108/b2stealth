@@ -56,6 +56,8 @@ impl ApiClient for MockApiClient {
 
 /// Default endpoint: a local OpenAI-compatible proxy (e.g. CLIProxyAPI).
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8317/v1";
+/// Reasoning effort sent when `.env` sets none. `off` omits the field.
+const DEFAULT_REASONING_EFFORT: &str = "high";
 const EMPTY_IMAGE_PROMPT: &str = "Trả lời các câu hỏi trong ảnh.";
 /// Default instruction sent with every request: answers only, no analysis.
 const DEFAULT_SYSTEM_PROMPT: &str = r#"Bạn trả lời câu hỏi trong văn bản hoặc hình ảnh.
@@ -82,6 +84,8 @@ pub struct ApiConfig {
     pub model: String,
     pub api_key: String,
     pub system_prompt: String,
+    /// Sent as `reasoning_effort`; empty means the field is left out.
+    pub reasoning_effort: String,
 }
 
 impl ApiConfig {
@@ -108,6 +112,17 @@ impl ApiConfig {
             } else {
                 base_url.to_string()
             },
+            reasoning_effort: {
+                let effort = pick(
+                    "B2STEALTH_REASONING_EFFORT",
+                    option_env!("B2STEALTH_REASONING_EFFORT_EMBEDDED"),
+                );
+                match effort.to_ascii_lowercase().as_str() {
+                    "" => DEFAULT_REASONING_EFFORT.to_string(),
+                    "off" => String::new(),
+                    _ => effort,
+                }
+            },
             model: pick("B2STEALTH_MODEL", option_env!("B2STEALTH_MODEL_EMBEDDED")),
             api_key: pick("B2STEALTH_API_KEY", option_env!("B2STEALTH_API_KEY_EMBEDDED")),
             system_prompt: {
@@ -125,7 +140,13 @@ impl ApiConfig {
     }
 }
 
-fn build_request(model: &str, system: &str, prompt: &str, images_base64: &[String]) -> Value {
+fn build_request(
+    model: &str,
+    reasoning_effort: &str,
+    system: &str,
+    prompt: &str,
+    images_base64: &[String],
+) -> Value {
     let content = if images_base64.is_empty() {
         json!(prompt)
     } else {
@@ -138,14 +159,18 @@ fn build_request(model: &str, system: &str, prompt: &str, images_base64: &[Strin
         );
         Value::Array(parts)
     };
-    json!({
+    let mut body = json!({
         "model": model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": content},
         ],
         "stream": false,
-    })
+    });
+    if !reasoning_effort.is_empty() {
+        body["reasoning_effort"] = json!(reasoning_effort);
+    }
+    body
 }
 
 fn parse_response(body: &Value) -> Result<String, ApiError> {
@@ -211,6 +236,7 @@ impl ApiClient for HttpApiClient {
         let resp = request
             .send_json(build_request(
                 &self.config.model,
+                &self.config.reasoning_effort,
                 &self.config.system_prompt,
                 prompt,
                 images_base64,
@@ -314,8 +340,9 @@ mod tests {
 
     #[test]
     fn test_request_text_only() {
-        let body = build_request("m", "sys", "hi", &[]);
+        let body = build_request("m", "high", "sys", "hi", &[]);
         assert_eq!(body["model"], "m");
+        assert_eq!(body["reasoning_effort"], "high");
         assert_eq!(body["messages"][0]["role"], "system");
         assert_eq!(body["messages"][0]["content"], "sys");
         assert_eq!(body["messages"][1]["role"], "user");
@@ -326,7 +353,8 @@ mod tests {
     #[test]
     fn test_request_with_images() {
         let images = vec!["data:image/png;base64,a".to_string()];
-        let body = build_request("m", "sys", "", &images);
+        let body = build_request("m", "", "sys", "", &images);
+        assert!(body.get("reasoning_effort").is_none());
         let parts = &body["messages"][1]["content"];
         assert_eq!(parts[0]["type"], "text");
         assert_eq!(parts[0]["text"], EMPTY_IMAGE_PROMPT);
@@ -365,6 +393,22 @@ mod tests {
         assert_eq!(config.model, "model-x");
         assert_eq!(config.api_key, "sk-test");
         assert_eq!(config.system_prompt, DEFAULT_SYSTEM_PROMPT);
+    }
+
+    #[test]
+    fn test_config_reasoning_effort() {
+        let effort = |value: Option<&str>| {
+            ApiConfig::resolve(|name| match name {
+                "B2STEALTH_REASONING_EFFORT" => value.map(str::to_string),
+                _ => None,
+            })
+            .reasoning_effort
+        };
+        assert_eq!(effort(Some("high")), "high");
+        assert_eq!(effort(Some("OFF")), "");
+        if option_env!("B2STEALTH_REASONING_EFFORT_EMBEDDED").is_none() {
+            assert_eq!(effort(None), DEFAULT_REASONING_EFFORT);
+        }
     }
 
     #[test]

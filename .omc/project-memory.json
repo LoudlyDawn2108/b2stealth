@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "lastScanned": 1796356906163,
+  "lastScanned": 1796628864582,
   "projectRoot": "C:\\Workin\\b2stealth",
   "techStack": {
     "languages": [
@@ -43,18 +43,30 @@
   },
   "customNotes": [],
   "directoryMap": {
+    "dist": {
+      "path": "dist",
+      "purpose": "Distribution/build output",
+      "fileCount": 4,
+      "lastAccessed": 1796628864456,
+      "keyFiles": [
+        "b2stealth-linux-mint-local-api.tar.gz",
+        "b2stealth-linux-mint-x86_64-dock-dim.tar.gz",
+        "b2stealth-linux-mint-x86_64-dock.tar.gz",
+        "b2stealth-linux-mint-x86_64.tar.gz"
+      ]
+    },
     "packaging": {
       "path": "packaging",
       "purpose": null,
       "fileCount": 0,
-      "lastAccessed": 1796356906089,
+      "lastAccessed": 1796628864459,
       "keyFiles": []
     },
     "src": {
       "path": "src",
       "purpose": "Source code",
-      "fileCount": 11,
-      "lastAccessed": 1796356906090,
+      "fileCount": 12,
+      "lastAccessed": 1796628864460,
       "keyFiles": [
         "api.rs",
         "app.rs",
@@ -62,8 +74,57 @@
         "capture_overlay.rs",
         "drop_target.rs"
       ]
+    },
+    "target": {
+      "path": "target",
+      "purpose": null,
+      "fileCount": 2,
+      "lastAccessed": 1796628864481,
+      "keyFiles": [
+        "CACHEDIR.TAG"
+      ]
+    },
+    "tools": {
+      "path": "tools",
+      "purpose": null,
+      "fileCount": 1,
+      "lastAccessed": 1796628864482,
+      "keyFiles": [
+        "local_api.py"
+      ]
     }
   },
-  "hotPaths": [],
+  "hotPaths": [
+    {
+      "path": "build.rs",
+      "accessCount": 1.9792085861604847,
+      "lastAccessed": 1796632525203,
+      "type": "file"
+    },
+    {
+      "path": "packaging/linux/README.md",
+      "accessCount": 1,
+      "lastAccessed": 1796630421812,
+      "type": "file"
+    },
+    {
+      "path": "",
+      "accessCount": 1,
+      "lastAccessed": 1796632466832,
+      "type": "directory"
+    },
+    {
+      "path": "src/api.rs",
+      "accessCount": 2.9993874298799303,
+      "lastAccessed": 1796632535237,
+      "type": "file"
+    },
+    {
+      "path": ".env.example",
+      "accessCount": 1,
+      "lastAccessed": 1796632525433,
+      "type": "file"
+    }
+  ],
   "userDirectives": []
 }

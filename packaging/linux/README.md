@@ -13,11 +13,12 @@ Install the runtime dependencies on Mint 22.x:
 
 ```sh
 sudo apt update
-sudo apt install libgtk-3-0t64 gnome-screenshot
+sudo apt install libgtk-3-0t64
 ```
 
 Run the release binary with `./b2stealth`. Click the camera button and drag a
-rectangle to add a screenshot. Type text in the expanded panel and press Enter,
+rectangle to add a screenshot. The screen freezes unchanged while you drag; only
+a faint outline of the rectangle is drawn. Press Esc or right-click to cancel. Type text in the expanded panel and press Enter,
 or drop text onto the dock. **Send** posts the current buffer to an
 OpenAI-compatible `/chat/completions` endpoint. The endpoint, model and key come
 from `.env` in the repository root and are embedded at build time (see

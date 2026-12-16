@@ -1,13 +1,33 @@
 # Linux Mint 22.x (64-bit, X11)
 
-The Linux edition starts as an always-on-top pill. Use **Expand** to open the
-buffer and response panel, then **Collapse** to return to the pill. Drag the
-**Drop text** handle to move the dock, or drag the grip in the lower-right
-corner to resize the expanded panel.
+The Linux edition looks and behaves like the Windows dock. It starts as an
+always-on-top pill with no taskbar entry, and clicking it does not take the
+keyboard focus from the app underneath. From left to right, the pill holds:
 
-With the X11 compositor running, the pill and panel use the Windows dock's
-3.5% backdrop opacity and dim controls. The dock uses a solid background
-without a compositor.
+- the capture button
+- the dashed drop zone
+- the number of text and image entries in the buffer
+- **×** to clear the buffer
+- the power button to quit
+- **▶** to open the panel
+- the square visibility toggle at the right edge
+
+Drag any empty part of the dock to move it.
+
+The panel opens on the tab you last used. It has **Buffer** and **Response**
+tabs, **◀** to fold it back into the pill, and the same visibility toggle.
+Drag its edges to resize it; it reopens at that size. The mouse wheel scrolls
+the list or the reply. The visibility toggle hides everything except itself,
+plus the capture button and drop zone on the pill, and clicks pass through
+the hidden parts.
+
+**Send to API** hides the panel while the request runs. When the reply
+arrives, the dock returns as the pill. Press **▶** to read the reply on the
+Response tab. The buffer is kept until you clear it.
+
+With the X11 compositor running, the dock uses the Windows dock's 3.5%
+backdrop opacity and dim controls. Without a compositor, it uses a solid
+background and stronger colours.
 
 Install the runtime dependencies on Mint 22.x:
 
@@ -18,8 +38,9 @@ sudo apt install libgtk-3-0t64
 
 Run the release binary with `./b2stealth`. Click the camera button and drag a
 rectangle to add a screenshot. The screen freezes unchanged while you drag; only
-a faint outline of the rectangle is drawn. Press Esc or right-click to cancel. Type text in the expanded panel and press Enter,
-or drop text onto the dock. **Send** posts the current buffer to an
+a faint outline of the rectangle is drawn. Press Esc or right-click to cancel.
+Drop text onto the dock to add it to the buffer. **Send to API** posts the
+current buffer to an
 OpenAI-compatible `/chat/completions` endpoint. The endpoint, model and key come
 from `.env` in the repository root and are embedded at build time (see
 `.env.example`). The `B2STEALTH_API_BASE_URL`, `B2STEALTH_MODEL` and

@@ -60,6 +60,17 @@ pub const _BUTTON_HOVER_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
     a: 0.05,
 };
 
+/// Two dots sitting on the rounded top corners of the visibility toggle's and
+/// the Send button's borders, a little darker than the border, so both can
+/// still be found when the rest of the dock is barely visible.
+const CORNER_DOT_COLOR: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 0.5,
+    g: 0.5,
+    b: 0.5,
+    a: 0.18,
+};
+const CORNER_DOT_RADIUS: f32 = 1.5;
+
 // Drop zone border becomes slightly brighter when buffer has entries
 const DROP_ZONE_ACTIVE_BORDER: D2D1_COLOR_F = D2D1_COLOR_F {
     r: 0.6,
@@ -263,6 +274,27 @@ unsafe fn create_text_format(
     Ok(format)
 }
 
+/// Draw a dot on each top corner of the border of `rect`, which is rounded
+/// with `corner_radius`: the dot is centred on the middle of the corner arc.
+///
+/// # Safety
+/// Calls D2D COM methods on the render target.
+unsafe fn draw_corner_dots(rt: &ID2D1DCRenderTarget, rect: &D2D_RECT_F, corner_radius: f32) {
+    let brush = rt
+        .CreateSolidColorBrush(&CORNER_DOT_COLOR, None)
+        .expect("corner dot brush");
+    let inset = corner_radius * (1.0 - std::f32::consts::FRAC_1_SQRT_2);
+    let y = rect.top + inset;
+    for x in [rect.left + inset, rect.right - inset] {
+        let dot = D2D1_ELLIPSE {
+            point: windows_numerics::Vector2 { X: x, Y: y },
+            radiusX: CORNER_DOT_RADIUS,
+            radiusY: CORNER_DOT_RADIUS,
+        };
+        rt.FillEllipse(&dot, &brush);
+    }
+}
+
 /// Create a dashed stroke style for the drop zone border.
 ///
 /// # Safety
@@ -323,6 +355,7 @@ pub unsafe fn draw_collapsed(rt: &ID2D1DCRenderTarget, dwrite: &IDWriteFactory, 
     };
     rt.DrawRoundedRectangle(&toggle_rounded, &toggle_border_brush, 1.0, None);
     rt.FillRoundedRectangle(&toggle_rounded, &toggle_fill_brush);
+    draw_corner_dots(rt, &toggle_rounded.rect, toggle_rounded.radiusX);
 
     // ── Drop zone (always visible, even when hidden) ────────────────────────
 
@@ -767,6 +800,7 @@ pub unsafe fn draw_expanded(
     };
     rt.DrawRoundedRectangle(&toggle_rounded, &toggle_border_brush, 1.0, None);
     rt.FillRoundedRectangle(&toggle_rounded, &toggle_fill_brush);
+    draw_corner_dots(rt, &toggle_rounded.rect, toggle_rounded.radiusX);
 
     // ── When hidden, skip all other elements ────────────────────────────────
     if state.hidden {
@@ -1120,6 +1154,7 @@ pub unsafe fn draw_expanded(
             .expect("send fill brush");
         rt.DrawRoundedRectangle(&send_rounded, &send_border_brush, 1.0, None);
         rt.FillRoundedRectangle(&send_rounded, &send_fill_brush);
+        draw_corner_dots(rt, &send_rect, send_rounded.radiusX);
 
         let send_label = if state.send_state == SendState::Sending {
             "Sending..."

@@ -21,7 +21,8 @@ the list or the reply. The visibility toggle hides everything except itself,
 plus the capture button and drop zone on the pill, and clicks pass through
 the hidden parts.
 
-**Send to API** hides the panel while the request runs. When the reply
+The unlabelled box at the bottom of the Buffer tab is the Send button. Clicking
+it hides the panel while the request runs. When the reply
 arrives, the dock returns as the pill. Press **▶** to read the reply on the
 Response tab. The buffer is kept until you clear it.
 
@@ -39,7 +40,7 @@ sudo apt install libgtk-3-0t64
 Run the release binary with `./b2stealth`. Click the camera button and drag a
 rectangle to add a screenshot. The screen freezes unchanged while you drag; only
 a faint outline of the rectangle is drawn. Press Esc or right-click to cancel.
-Drop text onto the dock to add it to the buffer. **Send to API** posts the
+Drop text onto the dock to add it to the buffer. The Send button posts the
 current buffer to an
 OpenAI-compatible `/chat/completions` endpoint. The endpoint, model and key come
 from `.env` in the repository root and are embedded at build time (see

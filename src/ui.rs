@@ -1,6 +1,6 @@
 // UI layout and drawing
 
-use crate::app::{AppState, DockState, SendState, Tab};
+use crate::app::{AppState, DockState, Tab};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DCRenderTarget, ID2D1Factory, ID2D1StrokeStyle, D2D1_CAP_STYLE_FLAT, D2D1_DASH_STYLE_DASH,
@@ -827,7 +827,6 @@ pub unsafe fn draw_expanded(
 
     let tab_fmt = create_text_format(dwrite, 13.0, false).expect("tab format");
     let entry_fmt = create_wrap_text_format(dwrite, 12.0).expect("entry format");
-    let send_fmt = create_text_format(dwrite, 13.0, true).expect("send format");
     let placeholder_fmt = create_text_format(dwrite, 13.0, false).expect("placeholder format");
     let response_fmt = create_wrap_text_format(dwrite, 12.0).expect("response format");
 
@@ -1113,7 +1112,7 @@ pub unsafe fn draw_expanded(
     // Pop content clip
     rt.PopAxisAlignedClip();
 
-    // ── Send button (Buffer tab only) ───────────────────────────────────────
+    // ── Send button (Buffer tab only, deliberately unlabelled) ─────────────────
 
     if active_tab == Tab::Buffer {
         let send_top = panel_h - SEND_BUTTON_MARGIN - SEND_BUTTON_HEIGHT;
@@ -1129,7 +1128,6 @@ pub unsafe fn draw_expanded(
             radiusY: 8.0,
         };
 
-        let can_send = state.has_buffered_items() && state.send_state == SendState::Idle;
         let send_border_brush = rt
             .CreateSolidColorBrush(
                 &D2D1_COLOR_F {
@@ -1155,32 +1153,6 @@ pub unsafe fn draw_expanded(
         rt.DrawRoundedRectangle(&send_rounded, &send_border_brush, 1.0, None);
         rt.FillRoundedRectangle(&send_rounded, &send_fill_brush);
         draw_corner_dots(rt, &send_rect, send_rounded.radiusX);
-
-        let send_label = if state.send_state == SendState::Sending {
-            "Sending..."
-        } else {
-            "Send to API"
-        };
-        let send_text_u16: Vec<u16> = send_label.encode_utf16().collect();
-        let white_brush = rt
-            .CreateSolidColorBrush(
-                &D2D1_COLOR_F {
-                    r: 0.5,
-                    g: 0.5,
-                    b: 0.5,
-                    a: if can_send { 0.15 } else { 0.06 },
-                },
-                None,
-            )
-            .expect("white brush");
-        rt.DrawText(
-            &send_text_u16,
-            &send_fmt,
-            &send_rect,
-            &white_brush,
-            D2D1_DRAW_TEXT_OPTIONS_NONE,
-            DWRITE_MEASURING_MODE_NATURAL,
-        );
     }
 }
 

@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use gtk::{cairo, gdk, pango};
 
-use crate::app::{AppState, DockState, SendState, Tab};
+use crate::app::{AppState, DockState, Tab};
 
 pub const PILL_SIZE: (i32, i32) = (272, 50);
 pub const PANEL_SIZE: (i32, i32) = (500, 300);
@@ -564,13 +564,9 @@ impl Dock {
         }
 
         if tab == Tab::Buffer {
+            // Deliberately unlabelled, as on Windows.
             paint.button(layout.send, 8.0);
             paint.corner_dots(layout.send, 8.0);
-            let sending = self.state.send_state == SendState::Sending;
-            let can_send = self.state.has_buffered_items() && !sending;
-            let label = if sending { "Sending..." } else { "Send to API" };
-            let alpha = if can_send { 0.15 } else { 0.06 };
-            paint.text(label, layout.send, 13.0, true, Rgba(0.5, 0.5, 0.5, alpha));
         }
     }
 }
